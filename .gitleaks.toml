@@ -1,0 +1,20 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore build/dependency artifacts and documented CI/AWS-doc test fixtures"
+paths = [
+  '''^node_modules/''',
+  '''^\.next/''',
+  '''^\.pglite-e2e/''',
+  '''^test-results/''',
+  '''^package-lock\.json$''',
+]
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY''',
+  '''0123456789abcdef0123456789abcdef''',
+  '''fedcba9876543210fedcba9876543210''',
+  '''aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa''',
+  '''ci-cron-secret-value-at-least-32-chars''',
+]

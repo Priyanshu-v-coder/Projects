@@ -1,0 +1,13 @@
+# Security Architecture & OWASP ASVS Level 2 Compliance
+
+## Controls Implemented
+
+| Domain | Control & Implementation |
+|---|---|
+| **Authentication (V2)** | Three isolated logins (`/`, `/cashier/login`, `/admin/login`). Passwords & 6-digit PINs hashed with **Argon2id** (`19 MiB`, `t=2`) + HMAC-SHA256 server pepper (`PASSWORD_PEPPER`). Admin enforces **TOTP 2FA** (AES-256-GCM encrypted at rest via `TOTP_ENCRYPTION_KEY`) + Argon2id-hashed single-use recovery codes. 5-attempt / 15-min lockout via `login_attempts`. |
+| **Session Management (V3)** | 256-bit cryptographically random opaque tokens stored **SHA-256 hashed** in PostgreSQL `sessions`. Isolated role cookies (`tl_cust_sid`, `tl_cashier_sid`, `tl_admin_sid`) with `HttpOnly; SameSite=Lax; Secure` (in prod/HTTPS). Admin enforces 30-min idle timeout. `revokeAllUserSessions()` on PIN/password reset or block. |
+| **Access Control (V4)** | Server-side `requireRoleAuth()` on every API route scoped to `session.businessId` and strict role separation (`tl_cust_sid`, `tl_cashier_sid`, `tl_admin_sid` never cross routes). Cashiers add stamps, give rewards, and void own stamps within 10 minutes via `/api/cashier/*`. Admins may also add stamps (`issue_stamp`), give rewards (`fulfill`), and void any stamp (`void_stamp`/`bulk_void`) via `/api/admin/*` with TOTP 2FA. DB-level `ROW LEVEL SECURITY` enabled on all 16 tables. |
+| **Validation & Sanitization (V5)** | Shared Zod schemas in `src/lib/validation/schemas.ts`; parameterized Drizzle/Postgres queries only; T&C HTML sanitized server-side via `sanitize-html` allow-list. |
+| **CSRF & Headers (V13/V14)** | Origin/Host check + double-submit `x-csrf-token` verified against `sessions.csrf_token_hash`. Strict nonce-based **CSP** (`middleware.ts`), `Strict-Transport-Security` (preload), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (camera permitted only on `/cashier*`), `frame-ancestors 'none'`. |
+| **Race Conditions & Integrity (V11)** | All stamp, void, adjust, expire, and redeem mutations run inside PostgreSQL `BEGIN ... SELECT ... FOR UPDATE` transactions with unique `idempotency_key` and partial unique index `uniq_one_earn_per_customer_local_date`. Append-only triggers block `UPDATE`/`DELETE` on `audit_log` and `DELETE` on `stamp_events`. |
+| **PII & Uploads (V8/V12)** | Cashiers see masked phone numbers only (`+91 ••••••3210`). `scrubPii()` strips phones/PINs/tokens from structured logs. IPs are stored SHA-256 hashed. Reward image uploads verify PNG/JPEG/WebP magic bytes, enforce 2MB limit, randomize filenames, and serve with `nosniff`. |
