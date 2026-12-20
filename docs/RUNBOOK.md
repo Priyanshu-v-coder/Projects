@@ -2,7 +2,7 @@
 
 ## 1. Deployment & Zero-Downtime Migrations
 1. Run `npm run db:migrate` against production PostgreSQL (`DATABASE_MIGRATE_URL`) before shifting traffic (migrations are additive and wrapped in transactions).
-2. Deploy Next.js app to Vercel (with `vercel.json` cron configured for `/api/cron/daily`).
+2. Configure **Vercel Project Settings → General → Node.js Version: `24.x`** (matches `.nvmrc` and `package.json#engines`), then deploy Next.js app to Vercel (with `vercel.json` cron configured for `/api/cron/daily`).
 3. Verify `GET /api/health` returns `{"status":"ok"}`.
 
 ### Post-Upgrade Minimum Bill Adjustment (`min_bill_amount_paise = 0` → `₹400`)

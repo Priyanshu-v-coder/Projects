@@ -4,10 +4,13 @@ A production-ready, security-hardened digital 12-stamp card loyalty platform bui
 
 ## Setup in Under 10 Minutes
 
+**Node.js requirement:** Use **Node 24 LTS** (pinned in `.nvmrc` and `package.json#engines`). On Vercel, select **Node.js Version `24.x`** in Project Settings → General.
+
 1. **Install dependencies:**
    ```bash
-   npm install
+   npm ci
    ```
+   - **Windows cross-platform lockfile note:** When adding or updating packages on Windows, run `npm install` (never `npm install --no-optional`), commit both `package.json` and `package-lock.json`, and avoid manually deleting optional platform entries (`@esbuild/*`, etc.) so Linux CI (`npm ci`) stays in sync. If `npm ci` ever fails due to a stale lockfile, regenerate cleanly with `npm install --package-lock-only`.
 
 2. **Start local PostgreSQL** (via Docker or a hosted Neon/Supabase URL):
    ```bash
