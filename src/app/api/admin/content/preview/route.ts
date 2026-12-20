@@ -28,7 +28,12 @@ export async function GET(req: Request) {
       const draft = await getDraftContentBundle(check.businessId, db);
       return NextResponse.json(
         { preview: true, ownerId: check.ownerId, draft },
-        { headers: { "Cache-Control": "no-store" } }
+        {
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+          },
+        }
       );
     }
 
@@ -37,7 +42,12 @@ export async function GET(req: Request) {
     const draft = await getDraftContentBundle(session.businessId, db);
     return NextResponse.json(
       { preview: true, ownerId: session.userId, draft },
-      { headers: { "Cache-Control": "no-store" } }
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      }
     );
   } catch (err) {
     return authErrorResponse(err);

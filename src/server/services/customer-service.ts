@@ -3,6 +3,7 @@ import { generateMemberCode, sha256Hex } from "@/lib/codes/crockford";
 import { normalizePhoneE164 } from "@/lib/phone";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
 import { ensureDbReady, getDb, isPgUniqueViolation, type AppDatabase } from "@/server/db";
+import { getPublishedContentBundle } from "./content-service";
 import {
   business,
   cardCycles,
@@ -259,7 +260,7 @@ export async function getCustomerCardView(
         .where(
           and(
             eq(cardCycles.customerId, customerId),
-            eq(cardCycles.status, "expired")
+            inArray(cardCycles.status, ["expired", "archived"])
           )
         )
         .orderBy(desc(cardCycles.updatedAt))
@@ -322,9 +323,11 @@ export async function getCustomerCardView(
       createdAt: stampEvents.createdAt,
     })
     .from(stampEvents)
-    .where(eq(stampEvents.customerId, customerId))
+    .where(and(eq(stampEvents.customerId, customerId), eq(stampEvents.rejected, false)))
     .orderBy(desc(stampEvents.createdAt))
     .limit(20);
+
+  const content = await getPublishedContentBundle(businessId, dbOverride);
 
   const [redeemedCountRow] = await db
     .select({ count: sql<number>`COUNT(*)` })
@@ -347,13 +350,21 @@ export async function getCustomerCardView(
       logoUrl: biz.logoUrl,
       theme: biz.theme,
       googleReviewUrl: biz.googleReviewUrl,
+      menuMode: biz.menuMode as "link" | "pdf" | "list",
+      menuUrl: biz.menuUrl,
+      swiggyUrl: biz.swiggyUrl,
       announcement: biz.announcement,
     },
     settings: {
       stampsRequired: cfg.stampsRequired,
       rewardPickCount: cfg.rewardPickCount,
       pinLength: cfg.pinLength,
+      customerCodeType: cfg.customerCodeType as "code128" | "qr",
+      showTransactionHistory: cfg.showTransactionHistory,
+      newCardMode: cfg.newCardMode as "customer_requests" | "automatic_on_next_visit",
+      welcomeStampEnabled: cfg.welcomeStampEnabled,
     },
+    content,
     cycle: openCycle
       ? {
           id: openCycle.id,

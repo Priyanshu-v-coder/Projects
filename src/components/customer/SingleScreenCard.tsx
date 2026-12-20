@@ -1,27 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   Coffee,
   Download,
   ExternalLink,
   FileText,
   Gift,
-  KeyRound,
   LogOut,
   Menu,
   RefreshCw,
+  ShoppingBag,
   Star,
   Trash2,
 } from "lucide-react";
 import { roleFetch } from "@/lib/client-csrf";
-import type { BrandTheme } from "@/server/db/schema";
+import { t, type ContentBundle } from "@/lib/content/registry";
 import { BottomSheet } from "./BottomSheet";
-import { Code128Barcode } from "./Code128Barcode";
+import { MemberCodeDisplay } from "./MemberCodeDisplay";
 
 export interface CardViewData {
   customer: {
@@ -36,15 +37,22 @@ export interface CardViewData {
     name: string;
     tagline: string;
     logoUrl: string | null;
-    theme: BrandTheme;
     googleReviewUrl: string;
+    menuMode?: "link" | "pdf" | "list";
+    menuUrl?: string | null;
+    swiggyUrl?: string | null;
     announcement: string | null;
   };
   settings: {
     stampsRequired: number;
     rewardPickCount: number;
     pinLength: number;
+    customerCodeType?: "code128" | "qr";
+    showTransactionHistory?: boolean;
+    newCardMode?: "customer_requests" | "automatic_on_next_visit";
+    welcomeStampEnabled?: boolean;
   };
+  content?: ContentBundle;
   cycle: {
     id: string;
     status: "active" | "complete" | "redeemed" | "expired";
@@ -52,26 +60,28 @@ export interface CardViewData {
     stampsRequired: number;
     startedAt: string | null;
     expiresAt: string | null;
-    completedAt: string | null;
     claimExpiresAt: string | null;
   } | null;
   recentlyExpired: boolean;
   pendingRedemption: {
     id: string;
     redeemCode: string;
-    pickCountRequired: number;
+    pickCountRequired?: number;
+    status?: string;
     expiresAt: string;
-    items: Array<{ id: string; itemNameSnapshot: string }>;
+    items: Array<{ id: string; rewardItemId?: string; itemNameSnapshot: string }>;
   } | null;
   rewardsCatalog: Array<{
     id: string;
     name: string;
     description: string | null;
     imageUrl: string | null;
+    sortOrder: number;
   }>;
   terms: {
     version: number;
     bodyHtmlSanitized: string;
+    isMaterialChange?: boolean;
   } | null;
   requiresTermsReaccept: boolean;
   history: Array<{
@@ -84,73 +94,94 @@ export interface CardViewData {
   rewardsEnjoyed: number;
 }
 
-interface Props {
+type SheetKind =
+  | null
+  | "rewards"
+  | "menu"
+  | "swiggy"
+  | "pick"
+  | "terms"
+  | "review"
+  | "account";
+
+export function SingleScreenCard({
+  initialData,
+  tableLabel,
+}: {
   initialData: CardViewData;
   tableLabel?: string | null;
-}
-
-export function SingleScreenCard({ initialData, tableLabel }: Props) {
+}) {
   const router = useRouter();
   const [data, setData] = useState<CardViewData>(initialData);
-  const [refreshing, setRefreshing] = useState(false);
-  const [sheet, setSheet] = useState<
-    null | "rewards" | "terms" | "review" | "pick" | "account"
-  >(null);
+  const [sheet, setSheet] = useState<SheetKind>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  // PIN change form
-  const [curPin, setCurPin] = useState("");
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
-  const [pinMsg, setPinMsg] = useState<string | null>(null);
 
-  const refreshCard = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const res = await fetch("/api/customer/card", { cache: "no-store" });
-      if (res.status === 401) {
-        router.refresh();
-        return;
-      }
-      if (res.ok) {
-        const json = (await res.json()) as CardViewData;
-        setData(json);
-      }
-    } finally {
-      setRefreshing(false);
-    }
-  }, [router]);
-
-  useEffect(() => {
-    const onFocus = () => void refreshCard();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [refreshCard]);
-
-  const firstName = data.customer.name.trim().split(/\s+/)[0] || "Guest";
-  const required = data.cycle?.stampsRequired ?? data.settings.stampsRequired;
+  const content = data.content;
   const stamps = data.cycle?.stampsCount ?? 0;
-  const isComplete = data.cycle?.status === "complete";
-  const pct = Math.min(100, Math.round((stamps / required) * 100));
+  const required = data.cycle?.stampsRequired ?? data.settings.stampsRequired;
+  const pct = Math.min(100, Math.round((stamps / Math.max(1, required)) * 100));
+  const isComplete = data.cycle?.status === "complete" || stamps >= required;
+  const isDeactivated = data.customer.status !== "active";
+  const isExpiredState = !isDeactivated && data.recentlyExpired && !data.cycle;
+  const codeType = data.settings.customerCodeType ?? "code128";
+  const flags = content?.flags ?? {};
 
-  const expiryIso = isComplete ? data.cycle?.claimExpiresAt : data.cycle?.expiresAt;
+  const showHistory =
+    (data.settings.showTransactionHistory ?? true) &&
+    (flags.show_transaction_history ?? true);
+  const showMenuBtn = flags.show_menu_button ?? true;
+  const showSwiggyBtn = flags.show_swiggy_button ?? true;
+  const showReviewBtn = flags.show_review_button ?? true;
+  const showAnnouncement =
+    Boolean(data.business.announcement) && (flags.show_announcement_banner ?? true);
+
+  const firstName = data.customer.name.trim().split(/\s+/)[0] || data.customer.name;
+
+  const expiryIso =
+    isComplete && data.cycle?.claimExpiresAt
+      ? data.cycle.claimExpiresAt
+      : data.cycle?.expiresAt;
   const daysLeft = expiryIso
     ? Math.max(0, Math.ceil((new Date(expiryIso).getTime() - Date.now()) / 86400_000))
     : null;
   const expiryFormatted = expiryIso
-    ? new Intl.DateTimeFormat("en-IN", {
+    ? new Date(expiryIso).toLocaleDateString("en-IN", {
         day: "numeric",
         month: "short",
         year: "numeric",
-      }).format(new Date(expiryIso))
+      })
     : null;
 
-  const isWelcomeCycle = stamps > 0 && data.rewardsEnjoyed === 0;
+  const closeLabel = t(content, "sheet.close_label");
+  const isWelcomeCycle =
+    Boolean(data.settings.welcomeStampEnabled) &&
+    data.history.some((h) => h.type === "welcome");
+
+  async function refreshCard() {
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/customer/card", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) {
+        router.refresh();
+        return;
+      }
+      if (res.ok) {
+        setData((await res.json()) as CardViewData);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function handleConfirmPick() {
-    setActionMsg(null);
+    if (selectedIds.length !== data.settings.rewardPickCount) return;
     setBusy(true);
+    setActionMsg(null);
     try {
       const res = await roleFetch("customer", "/api/customer/redemptions", {
         method: "POST",
@@ -158,7 +189,7 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setActionMsg(json.error ?? "Unable to create redemption");
+        setActionMsg(json.error ?? t(content, "msg.err_generic"));
         return;
       }
       setSelectedIds([]);
@@ -183,14 +214,36 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
     }
   }
 
-  async function handleReacceptTerms() {
+  async function handleGetNewCard() {
     setBusy(true);
+    setActionMsg(null);
     try {
-      const res = await roleFetch("customer", "/api/customer/tc-accept", {
+      const res = await roleFetch("customer", "/api/customer/new-card", {
         method: "POST",
         body: JSON.stringify({}),
       });
-      if (res.ok) await refreshCard();
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok && res.status !== 409) {
+        setActionMsg(json.error ?? t(content, "msg.err_new_card_failed"));
+        return;
+      }
+      await refreshCard();
+    } catch {
+      setActionMsg(t(content, "msg.err_network"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAcceptTerms() {
+    if (!data.terms) return;
+    setBusy(true);
+    try {
+      await roleFetch("customer", "/api/customer/tc-accept", {
+        method: "POST",
+        body: JSON.stringify({ version: data.terms.version }),
+      });
+      await refreshCard();
     } finally {
       setBusy(false);
     }
@@ -198,19 +251,24 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
 
   async function handleChangePin(e: React.FormEvent) {
     e.preventDefault();
-    setPinMsg(null);
-    const res = await roleFetch("customer", "/api/customer/pin", {
-      method: "POST",
-      body: JSON.stringify({ currentPin: curPin, newPin }),
-    });
-    const json = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setPinMsg(json.error ?? "Could not update PIN");
-      return;
+    setBusy(true);
+    setActionMsg(null);
+    try {
+      const res = await roleFetch("customer", "/api/customer/pin", {
+        method: "POST",
+        body: JSON.stringify({ currentPin, newPin }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setActionMsg(json.error ?? t(content, "msg.err_generic"));
+        return;
+      }
+      setCurrentPin("");
+      setNewPin("");
+      setActionMsg(t(content, "msg.err_pin_updated"));
+    } finally {
+      setBusy(false);
     }
-    setCurPin("");
-    setNewPin("");
-    setPinMsg("PIN updated successfully.");
   }
 
   async function handleLogout() {
@@ -223,9 +281,6 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
   }
 
   async function handleDeleteAccount() {
-    if (!confirm("Permanently delete your loyalty profile and anonymize your data?")) {
-      return;
-    }
     await roleFetch("customer", "/api/customer/delete", {
       method: "POST",
       body: JSON.stringify({}),
@@ -234,12 +289,12 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
   }
 
   return (
-    <main className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col justify-between overflow-hidden bg-brand-bg px-3 py-2.5 text-brand-text">
+    <main className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-between gap-2 bg-brand-bg px-3 py-2 text-brand-text">
       {/* 1. Compact Header */}
       <header className="flex shrink-0 items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-serif text-lg font-bold text-brand-brown">
+            <span className="truncate font-serif text-base font-bold text-brand-brown">
               {data.business.name}
               <span className="text-brand-caramel">.</span>
             </span>
@@ -250,8 +305,10 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
             )}
           </div>
           <p className="truncate text-xs text-brand-muted">
-            Hi, <strong className="text-brand-brown">{firstName}</strong>
-            {data.rewardsEnjoyed > 0 ? ` · ${data.rewardsEnjoyed} redeemed` : ""}
+            {t(content, "card.greeting", { firstName })}
+            {data.rewardsEnjoyed > 0
+              ? ` ${t(content, "card.redeemed_suffix", { count: data.rewardsEnjoyed })}`
+              : ""}
           </p>
         </div>
 
@@ -259,7 +316,7 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
           <button
             type="button"
             onClick={() => void refreshCard()}
-            aria-label="Refresh card"
+            aria-label={t(content, "card.refresh_aria")}
             className="flex h-11 w-11 items-center justify-center rounded-full border border-brand-line bg-brand-cream text-brand-brown hover:border-brand-caramel"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
@@ -267,7 +324,7 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
           <button
             type="button"
             onClick={() => setSheet("account")}
-            aria-label="Account and history menu"
+            aria-label={t(content, "card.menu_aria")}
             className="flex h-11 w-11 items-center justify-center rounded-full border border-brand-line bg-brand-cream text-brand-brown hover:border-brand-caramel"
           >
             <Menu className="h-4 w-4" />
@@ -275,33 +332,44 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
         </div>
       </header>
 
-      {/* Optional announcement */}
-      {data.business.announcement && (
+      {showAnnouncement && (
         <div className="shrink-0 truncate rounded-xl bg-brand-sand px-3 py-1 text-center text-[11px] font-medium text-brand-brown">
           {data.business.announcement}
         </div>
       )}
 
-      {/* 2. 12-Stamp Card (4x3 Grid) */}
+      {/* 2. 12-Stamp Card (4x3 fluid grid) */}
       <section
-        aria-label="Digital Stamp Card"
-        className="shrink-0 rounded-2xl bg-brand-brown p-3.5 text-brand-cream shadow-lg"
+        aria-label={t(content, "card.title")}
+        className="shrink-0 rounded-2xl bg-brand-brown p-3 text-brand-cream shadow-lg"
       >
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold uppercase tracking-wider text-brand-gold">
-            {isComplete ? "Reward Unlocked" : "Digital Stamp Card"}
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="truncate font-semibold uppercase tracking-wider text-brand-gold">
+            {isComplete ? t(content, "card.reward_unlocked") : t(content, "card.title")}
           </span>
-          <span className="font-mono text-sm font-bold text-brand-gold">
+          <span className="shrink-0 font-mono text-sm font-bold text-brand-gold">
             {stamps} / {required}
           </span>
         </div>
 
-        {data.recentlyExpired ? (
-          <div className="my-3 rounded-xl border border-dashed border-brand-caramel/60 bg-[#4a3328] p-3 text-center text-xs text-brand-gold">
-            Your previous stamps expired after 2 months. A fresh card starts automatically on your next visit!
+        {isDeactivated ? (
+          <div className="my-3 rounded-xl border border-dashed border-red-300/60 bg-[#4a3328] p-3 text-center text-xs text-red-100">
+            {t(content, "card.deactivated_notice")}
+          </div>
+        ) : isExpiredState ? (
+          <div className="my-3 space-y-2.5 rounded-xl border border-dashed border-brand-caramel/60 bg-[#4a3328] p-3 text-center text-xs text-brand-gold">
+            <p>{t(content, "expired.notice")}</p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleGetNewCard()}
+              className="min-h-[44px] w-full rounded-full bg-brand-caramel px-4 text-xs font-bold text-brand-brown transition hover:bg-brand-gold disabled:opacity-50"
+            >
+              {t(content, "expired.new_card_btn")}
+            </button>
           </div>
         ) : (
-          <div className="my-2.5 grid grid-cols-4 gap-2 place-items-center">
+          <div className="my-2 grid grid-cols-4 place-items-center gap-1.5">
             {Array.from({ length: required }).map((_, idx) => {
               const slot = idx + 1;
               const filled = slot <= stamps;
@@ -310,20 +378,21 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
               return (
                 <div
                   key={slot}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border text-xs font-bold sm:h-11 sm:w-11 ${
+                  aria-label={`${slot}`}
+                  className={`flex h-[clamp(38px,6.8dvh,48px)] w-[clamp(38px,6.8dvh,48px)] items-center justify-center rounded-full border text-xs font-bold transition ${
                     isWelcome
-                      ? "border-brand-gold bg-brand-gold text-brand-brown"
+                      ? "border-brand-gold bg-brand-gold text-brand-brown shadow"
                       : filled
-                        ? "border-brand-caramel bg-brand-caramel text-brand-brown"
-                        : "border-[#9b795d] text-[#c8a77f]"
+                        ? "border-brand-caramel bg-brand-caramel text-brand-brown shadow"
+                        : "border-dashed border-brand-gold/45 bg-transparent text-brand-gold/70"
                   }`}
                 >
                   {isWelcome ? (
                     <Star className="h-4 w-4 fill-brand-brown" />
                   ) : filled ? (
-                    <Coffee className="h-4 w-4" />
+                    <Check className="h-4 w-4 stroke-[3]" />
                   ) : (
-                    <span>{slot}</span>
+                    slot
                   )}
                 </div>
               );
@@ -339,119 +408,165 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-          {isComplete ? (
+          {isComplete && !isDeactivated ? (
             data.pendingRedemption ? (
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="font-semibold text-brand-gold">
-                  Awaiting cashier ({data.pendingRedemption.items.length} items)
+                <span className="truncate font-semibold text-brand-gold">
+                  {t(content, "card.awaiting_cashier", {
+                    count: data.pendingRedemption.items.length,
+                  })}
                 </span>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleCancelPending()}
-                  className="rounded-full bg-[#4a3328] px-2.5 py-0.5 text-[11px] font-semibold text-brand-cream underline"
+                  className="shrink-0 rounded-full bg-[#4a3328] px-2.5 py-0.5 text-[11px] font-semibold text-brand-cream underline"
                 >
-                  Cancel
+                  {t(content, "card.cancel_btn")}
                 </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => setSheet("pick")}
-                className="w-full rounded-full bg-brand-caramel py-2 text-xs font-bold text-brand-brown transition hover:bg-brand-gold"
+                className="min-h-[44px] w-full rounded-full bg-brand-caramel py-1.5 text-xs font-bold text-brand-brown transition hover:bg-brand-gold"
               >
-                Choose your {data.settings.rewardPickCount} rewards →
+                {t(content, "card.choose_rewards_btn", {
+                  count: data.settings.rewardPickCount,
+                })}
               </button>
             )
           ) : (
             <span
-              className={
+              className={`truncate ${
                 daysLeft !== null && daysLeft <= 7
                   ? "flex items-center gap-1 font-semibold text-amber-300"
                   : "text-[#e0cdbb]"
-              }
+              }`}
             >
               {daysLeft !== null && daysLeft <= 7 && (
                 <AlertTriangle className="h-3 w-3 shrink-0" />
               )}
               {expiryFormatted
-                ? `Valid until ${expiryFormatted} (${daysLeft}d left)`
-                : "Starts on your next qualifying visit"}
+                ? t(content, "card.valid_until", {
+                    date: expiryFormatted,
+                    days: daysLeft ?? 0,
+                  })
+                : t(content, "card.starts_next_visit")}
             </span>
           )}
         </div>
       </section>
 
-      {/* 3. Code 128 Barcode */}
+      {actionMsg && !sheet && (
+        <div className="rounded-xl bg-red-50 px-3 py-1.5 text-center text-xs font-medium text-red-700">
+          {actionMsg}
+        </div>
+      )}
+
+      {/* 3. Code Display (Code 128 default or QR per setting) */}
       <section className="shrink-0">
         {data.pendingRedemption ? (
-          <Code128Barcode
+          <MemberCodeDisplay
             value={data.pendingRedemption.redeemCode}
-            caption="Redemption barcode · Show cashier to claim"
+            codeType={codeType}
+            caption={t(content, "card.redeem_caption")}
+            tapZoomLabel={t(content, "card.tap_zoom")}
+            closeLabel={closeLabel}
             compact
           />
         ) : (
-          <Code128Barcode
+          <MemberCodeDisplay
             value={data.customer.memberCode}
-            caption="Show this to the cashier"
+            codeType={codeType}
+            caption={t(content, "card.code_caption")}
+            tapZoomLabel={t(content, "card.tap_zoom")}
+            closeLabel={closeLabel}
             compact
           />
         )}
       </section>
 
-      {/* 4. Bottom Action Row (3 Bottom-Sheet Triggers) */}
+      {/* 4. Bottom Action Row (reflows cleanly with flex when toggles hide items) */}
       <nav
-        aria-label="Card actions"
-        className="grid shrink-0 grid-cols-3 gap-2"
+        aria-label={t(content, "card.title")}
+        className="flex shrink-0 items-stretch gap-1.5"
       >
         <button
           type="button"
           onClick={() => setSheet("rewards")}
-          className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-brand-cream text-xs font-semibold text-brand-brown hover:border-brand-caramel"
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
         >
           <Gift className="h-4 w-4 text-brand-caramel" />
-          Rewards
+          <span className="mt-0.5 truncate">{t(content, "action.rewards")}</span>
         </button>
+
+        {showMenuBtn && (
+          <button
+            type="button"
+            onClick={() => setSheet("menu")}
+            className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+          >
+            <BookOpen className="h-4 w-4 text-brand-caramel" />
+            <span className="mt-0.5 truncate">{t(content, "action.menu")}</span>
+          </button>
+        )}
+
+        {showSwiggyBtn && (
+          <button
+            type="button"
+            onClick={() => setSheet("swiggy")}
+            className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+          >
+            <ShoppingBag className="h-4 w-4 text-brand-caramel" />
+            <span className="mt-0.5 truncate">{t(content, "action.swiggy")}</span>
+          </button>
+        )}
+
+        {showReviewBtn && (
+          <button
+            type="button"
+            onClick={() => setSheet("review")}
+            className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+          >
+            <Star className="h-4 w-4 text-brand-caramel" />
+            <span className="mt-0.5 truncate">{t(content, "action.review")}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setSheet("terms")}
-          className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-brand-cream text-xs font-semibold text-brand-brown hover:border-brand-caramel"
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
         >
           <FileText className="h-4 w-4 text-brand-caramel" />
-          Terms
-        </button>
-        <button
-          type="button"
-          onClick={() => setSheet("review")}
-          className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-brand-cream text-xs font-semibold text-brand-brown hover:border-brand-caramel"
-        >
-          <Star className="h-4 w-4 text-brand-caramel" />
-          Review
+          <span className="mt-0.5 truncate">{t(content, "action.terms")}</span>
         </button>
       </nav>
 
-      {/* Material Terms Update Blocker */}
+      {/* Material T&C Re-acceptance Blocking Modal */}
       {data.requiresTermsReaccept && data.terms && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-label={t(content, "sheet.tc_reaccept_title")}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
         >
-          <div className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-brand-cream p-5 shadow-2xl">
+          <div className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-brand-cream p-5 text-brand-text shadow-2xl">
             <h2 className="font-serif text-xl font-bold text-brand-brown">
-              Updated Terms &amp; Conditions (v{data.terms.version})
+              {t(content, "sheet.tc_reaccept_title")}
             </h2>
             <div
-              className="prose prose-sm mt-3 max-h-60 overflow-y-auto rounded-xl border border-brand-line bg-white p-3 text-xs text-brand-text"
+              className="mt-3 space-y-2 text-xs leading-relaxed [&_li]:ml-4 [&_li]:list-disc [&_ul]:space-y-1"
               dangerouslySetInnerHTML={{ __html: data.terms.bodyHtmlSanitized }}
             />
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleReacceptTerms()}
-              className="mt-4 h-11 w-full rounded-full bg-brand-caramel text-sm font-bold text-brand-brown"
+              onClick={() => void handleAcceptTerms()}
+              className="mt-4 min-h-[44px] w-full rounded-full bg-brand-caramel text-sm font-bold text-brand-brown"
             >
-              Accept Updated Terms
+              {t(content, "sheet.tc_reaccept_btn")}
             </button>
           </div>
         </div>
@@ -461,10 +576,17 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
       <BottomSheet
         open={sheet === "rewards"}
         onClose={() => setSheet(null)}
-        title={`10 Reward Options (Pick ${data.settings.rewardPickCount})`}
+        closeLabel={closeLabel}
+        title={t(content, "card.rewards_sheet_title", {
+          count: data.rewardsCatalog.length,
+          pick: data.settings.rewardPickCount,
+        })}
       >
         <p className="mb-3 text-xs text-brand-muted">
-          When you reach {required} stamps, pick any {data.settings.rewardPickCount} distinct items below.
+          {t(content, "card.rewards_sheet_intro", {
+            required,
+            pick: data.settings.rewardPickCount,
+          })}
         </p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {data.rewardsCatalog.map((item) => (
@@ -490,18 +612,83 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
         </div>
       </BottomSheet>
 
+      {/* Bottom Sheet: Menu (link, PDF, or list) */}
+      <BottomSheet
+        open={sheet === "menu"}
+        onClose={() => setSheet(null)}
+        closeLabel={closeLabel}
+        title={t(content, "sheet.menu_title")}
+      >
+        {data.business.menuMode === "list" && data.rewardsCatalog.length > 0 ? (
+          <div className="space-y-2">
+            {data.rewardsCatalog.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-brand-line bg-white p-3 text-xs"
+              >
+                <div className="font-bold text-brand-brown">{item.name}</div>
+                {item.description && (
+                  <div className="text-brand-muted">{item.description}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : data.business.menuUrl ? (
+          <div className="rounded-2xl bg-brand-brown p-5 text-center text-brand-cream">
+            <a
+              href={data.business.menuUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-brand-caramel px-5 text-xs font-bold text-brand-brown"
+            >
+              {t(content, "sheet.menu_open_btn")}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        ) : (
+          <p className="text-xs text-brand-muted">{t(content, "sheet.menu_empty")}</p>
+        )}
+      </BottomSheet>
+
+      {/* Bottom Sheet: Swiggy */}
+      <BottomSheet
+        open={sheet === "swiggy"}
+        onClose={() => setSheet(null)}
+        closeLabel={closeLabel}
+        title={t(content, "sheet.swiggy_title")}
+      >
+        {data.business.swiggyUrl ? (
+          <div className="rounded-2xl bg-brand-brown p-5 text-center text-brand-cream">
+            <a
+              href={data.business.swiggyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-brand-caramel px-5 text-xs font-bold text-brand-brown"
+            >
+              {t(content, "sheet.swiggy_open_btn")}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        ) : (
+          <p className="text-xs text-brand-muted">{t(content, "sheet.swiggy_empty")}</p>
+        )}
+      </BottomSheet>
+
       {/* Bottom Sheet: Choose 3 Rewards */}
       <BottomSheet
         open={sheet === "pick"}
         onClose={() => setSheet(null)}
-        title={`Choose ${data.settings.rewardPickCount} Rewards (${selectedIds.length}/${data.settings.rewardPickCount})`}
+        closeLabel={closeLabel}
+        title={t(content, "card.pick_sheet_title", {
+          pick: data.settings.rewardPickCount,
+          selected: selectedIds.length,
+        })}
       >
         <div className="space-y-2">
           {data.rewardsCatalog.map((item) => {
             const checked = selectedIds.includes(item.id);
             const disabled =
               !checked && selectedIds.length >= data.settings.rewardPickCount;
-
             return (
               <button
                 key={item.id}
@@ -542,13 +729,13 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
 
         <button
           type="button"
-          disabled={
-            busy || selectedIds.length !== data.settings.rewardPickCount
-          }
+          disabled={busy || selectedIds.length !== data.settings.rewardPickCount}
           onClick={() => void handleConfirmPick()}
-          className="mt-4 h-11 w-full rounded-full bg-brand-caramel text-sm font-bold text-brand-brown disabled:opacity-45"
+          className="mt-4 min-h-[44px] w-full rounded-full bg-brand-caramel text-sm font-bold text-brand-brown disabled:opacity-45"
         >
-          {busy ? "Generating barcode..." : "Confirm Selection"}
+          {busy
+            ? t(content, "card.generating_code")
+            : t(content, "card.confirm_selection")}
         </button>
       </BottomSheet>
 
@@ -556,7 +743,10 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
       <BottomSheet
         open={sheet === "terms"}
         onClose={() => setSheet(null)}
-        title={`Terms & Conditions (v${data.terms?.version ?? 1})`}
+        closeLabel={closeLabel}
+        title={t(content, "sheet.terms_title", {
+          version: data.terms?.version ?? 1,
+        })}
       >
         {data.terms ? (
           <div
@@ -566,7 +756,7 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
         ) : null}
         <div className="mt-4 border-t border-brand-line pt-3 text-xs">
           <Link href="/privacy" className="font-semibold text-brand-brown underline">
-            View Privacy Policy
+            {t(content, "sheet.privacy_link")}
           </Link>
         </div>
       </BottomSheet>
@@ -575,24 +765,23 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
       <BottomSheet
         open={sheet === "review"}
         onClose={() => setSheet(null)}
-        title="Enjoyed your visit?"
+        closeLabel={closeLabel}
+        title={t(content, "sheet.review_title")}
       >
         <div className="rounded-2xl bg-brand-brown p-5 text-center text-brand-cream">
           <Star className="mx-auto mb-2 h-8 w-8 fill-brand-gold text-brand-gold" />
-          <p className="text-xs text-[#e1d2c4]">
-            Your honest feedback helps our café team grow.
-          </p>
+          <p className="text-xs text-[#e1d2c4]">{t(content, "sheet.review_body")}</p>
           <a
             href={data.business.googleReviewUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-4 inline-flex h-11 items-center gap-2 rounded-full bg-brand-caramel px-5 text-xs font-bold text-brand-brown"
+            className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-brand-caramel px-5 text-xs font-bold text-brand-brown"
           >
-            Leave a Google Review
+            {t(content, "sheet.review_btn")}
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
           <p className="mt-3 text-[11px] text-[#cbb9a9]">
-            Reviews are completely independent from loyalty stamps and rewards. No reward is ever offered for a review.
+            {t(content, "sheet.review_disclaimer")}
           </p>
         </div>
       </BottomSheet>
@@ -601,88 +790,87 @@ export function SingleScreenCard({ initialData, tableLabel }: Props) {
       <BottomSheet
         open={sheet === "account"}
         onClose={() => setSheet(null)}
-        title="Account & History"
+        closeLabel={closeLabel}
+        title={t(content, "sheet.account_title")}
       >
-        <div className="space-y-5 text-xs">
-          <div>
-            <h3 className="font-bold text-brand-brown">Recent Stamp Dates</h3>
-            <div className="mt-2 max-h-40 divide-y divide-brand-line overflow-y-auto rounded-xl border border-brand-line bg-white px-3">
-              {data.history.length === 0 ? (
-                <p className="py-3 text-brand-muted">No stamps recorded yet.</p>
-              ) : (
-                data.history.map((h) => (
-                  <div key={h.id} className="flex justify-between py-2">
-                    <span className="capitalize">{h.type} · {h.localDate}</span>
-                    <span className="font-bold">
-                      {h.delta > 0 ? `+${h.delta}` : h.delta}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
+        {showHistory && (
+          <div className="mb-4">
+            <h3 className="mb-2 text-xs font-bold uppercase text-brand-brown-light">
+              {t(content, "sheet.history_heading")}
+            </h3>
+            {data.history.length === 0 ? (
+              <p className="text-xs text-brand-muted">{t(content, "sheet.history_empty")}</p>
+            ) : (
+              <ul className="divide-y divide-brand-line rounded-xl border border-brand-line bg-white text-xs">
+                {data.history.slice(0, 8).map((ev) => (
+                  <li key={ev.id} className="flex items-center justify-between px-3 py-2">
+                    <span className="capitalize text-brand-brown">{ev.type}</span>
+                    <span className="font-mono text-brand-muted">{ev.localDate}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
+        )}
 
-          <form onSubmit={handleChangePin} className="space-y-2 border-t border-brand-line pt-4">
-            <div className="flex items-center gap-1.5 font-bold text-brand-brown">
-              <KeyRound className="h-3.5 w-3.5" />
-              Change {data.settings.pinLength}-Digit PIN
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                maxLength={data.settings.pinLength}
-                value={curPin}
-                onChange={(e) => setCurPin(e.target.value.replace(/\D/g, ""))}
-                placeholder="Current PIN"
-                className="h-11 rounded-xl border border-brand-line bg-white px-3"
-              />
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                maxLength={data.settings.pinLength}
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-                placeholder="New PIN"
-                className="h-11 rounded-xl border border-brand-line bg-white px-3"
-              />
-            </div>
-            {pinMsg && <p className="font-semibold text-brand-brown">{pinMsg}</p>}
-            <button
-              type="submit"
-              className="h-11 w-full rounded-full bg-brand-brown font-bold text-brand-gold"
-            >
-              Update PIN
-            </button>
-          </form>
-
-          <div className="grid grid-cols-2 gap-2 border-t border-brand-line pt-4">
-            <a
-              href="/api/customer/export"
-              className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-white font-semibold text-brand-brown"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export My Data
-            </a>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-white font-semibold text-brand-brown"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
-            </button>
+        <form onSubmit={handleChangePin} className="mb-4 space-y-2">
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="password"
+              inputMode="numeric"
+              required
+              maxLength={data.settings.pinLength}
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ""))}
+              placeholder={t(content, "sheet.current_pin_ph")}
+              className="h-11 rounded-xl border border-brand-line bg-white px-3 text-xs"
+            />
+            <input
+              type="password"
+              inputMode="numeric"
+              required
+              maxLength={data.settings.pinLength}
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
+              placeholder={t(content, "sheet.new_pin_ph")}
+              className="h-11 rounded-xl border border-brand-line bg-white px-3 text-xs"
+            />
           </div>
+          {actionMsg && (
+            <p className="text-xs font-medium text-brand-brown">{actionMsg}</p>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="min-h-[44px] w-full rounded-full bg-brand-brown text-xs font-bold text-brand-gold"
+          >
+            {t(content, "sheet.change_pin_btn")}
+          </button>
+        </form>
 
+        <div className="flex flex-wrap gap-2 border-t border-brand-line pt-3">
+          <a
+            href="/api/customer/export"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-white px-3 text-xs font-semibold text-brand-brown"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t(content, "sheet.export_data_btn")}
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full border border-brand-line bg-white px-3 text-xs font-semibold text-brand-brown"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            {t(content, "sheet.logout_btn")}
+          </button>
           <button
             type="button"
             onClick={() => void handleDeleteAccount()}
-            className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-red-200 bg-red-50 font-semibold text-red-700"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Delete My Account &amp; Data
+            {t(content, "sheet.delete_btn")}
           </button>
         </div>
       </BottomSheet>

@@ -8,7 +8,15 @@ const allowlist = JSON.parse(fs.readFileSync(allowlistPath, "utf8"));
 const allowlistedFiles = new Set(allowlist.allowlistedFiles || []);
 const allowedLiterals = new Set(allowlist.allowedLiterals || []);
 
-// Optional CLI target path (used by tests to prove check fails on a deliberate violation)
+const CHECKED_ATTRS = new Set(["aria-label", "placeholder", "title", "alt"]);
+const TOAST_CALLEES = new Set([
+  "setError",
+  "setMsg",
+  "setActionMsg",
+  "setFeedback",
+  "toast",
+]);
+
 const targetArg = process.argv[2];
 
 function collectTsxFiles(dir) {
@@ -31,6 +39,14 @@ const files = targetArg
 
 const violations = [];
 
+function checkText(sf, rel, node, text, kind) {
+  const trimmed = text.trim();
+  if (trimmed.length > 0 && /[a-zA-Z]/.test(trimmed) && !allowedLiterals.has(trimmed)) {
+    const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+    violations.push({ file: rel, line: line + 1, col: character + 1, kind, text: trimmed });
+  }
+}
+
 for (const file of files) {
   const rel = path.relative(rootDir, file).replace(/\\/g, "/");
   if (!targetArg && allowlistedFiles.has(rel)) {
@@ -40,24 +56,58 @@ for (const file of files) {
   const sf = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
   function visit(node) {
+    // 1. JSX text nodes
     if (ts.isJsxText(node)) {
-      const text = node.getText(sf).trim();
-      if (text.length > 0 && /[a-zA-Z]/.test(text) && !allowedLiterals.has(text)) {
-        const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-        violations.push({ file: rel, line: line + 1, col: character + 1, text });
+      checkText(sf, rel, node, node.getText(sf), "jsx-text");
+    }
+
+    // 2. JSX attributes: aria-label, placeholder, title, alt
+    if (ts.isJsxAttribute(node)) {
+      const attrName = node.name.getText(sf);
+      if (CHECKED_ATTRS.has(attrName) && node.initializer) {
+        if (ts.isStringLiteral(node.initializer)) {
+          checkText(sf, rel, node.initializer, node.initializer.text, `attr:${attrName}`);
+        } else if (
+          ts.isJsxExpression(node.initializer) &&
+          node.initializer.expression &&
+          ts.isStringLiteral(node.initializer.expression)
+        ) {
+          checkText(
+            sf,
+            rel,
+            node.initializer.expression,
+            node.initializer.expression.text,
+            `attr:${attrName}`
+          );
+        }
       }
     }
+
+    // 3. Toast / error setter string literal calls
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const callee = node.expression.text;
+      if (TOAST_CALLEES.has(callee)) {
+        for (const arg of node.arguments) {
+          if (ts.isStringLiteral(arg)) {
+            checkText(sf, rel, arg, arg.text, `call:${callee}`);
+          }
+        }
+      }
+    }
+
     ts.forEachChild(node, visit);
   }
   visit(sf);
 }
 
 if (violations.length > 0) {
-  console.error("Hard-coded JSX string literals found outside content registry t(\"key\"):");
+  console.error("Hard-coded string literals found outside content registry t(\"key\"):");
   for (const v of violations) {
-    console.error(`  ${v.file}:${v.line}:${v.col} -> "${v.text}"`);
+    console.error(`  ${v.file}:${v.line}:${v.col} [${v.kind}] -> "${v.text}"`);
   }
   process.exit(1);
 }
 
-console.log(`check:strings OK (${files.length} file(s) scanned, ${allowlistedFiles.size} legacy file(s) allowlisted)`);
+console.log(
+  `check:strings OK (${files.length} file(s) scanned, ${allowlistedFiles.size} legacy file(s) allowlisted)`
+);

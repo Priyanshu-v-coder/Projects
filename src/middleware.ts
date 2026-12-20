@@ -4,7 +4,11 @@ export function middleware(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV !== "production";
   const pathname = request.nextUrl.pathname;
-  const isCashierRoute = pathname.startsWith("/cashier");
+  const isCashierRoute =
+    pathname.startsWith("/cashier") || pathname.startsWith("/admin/customers");
+  const isPreviewRoute =
+    pathname.startsWith("/api/admin/content/preview") ||
+    pathname.startsWith("/admin/content/preview");
 
   const cspDirectives = [
     "default-src 'self'",
@@ -17,7 +21,7 @@ export function middleware(request: NextRequest) {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    isPreviewRoute ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
   ].join("; ");
 
   const requestHeaders = new Headers(request.headers);
@@ -41,6 +45,10 @@ export function middleware(request: NextRequest) {
       ? "camera=(self), microphone=(), geolocation=()"
       : "camera=(), microphone=(), geolocation=()"
   );
+  if (isPreviewRoute) {
+    response.headers.set("Cache-Control", "no-store");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
 
   return response;
 }

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import Script from "next/script";
-import { ArrowRight, Coffee, KeyRound, Phone, User } from "lucide-react";
+import { Coffee, KeyRound, Phone, User } from "lucide-react";
+import { t, type ContentBundle } from "@/lib/content/registry";
 import { BottomSheet } from "./BottomSheet";
 
 interface CustomerAuthScreenProps {
@@ -12,11 +13,13 @@ interface CustomerAuthScreenProps {
   pinLength: number;
   welcomeStampEnabled: boolean;
   stampsRequired: number;
+  rewardPickCount?: number;
   termsHtml: string;
   termsVersion: number;
   turnstileSiteKey?: string;
   tableToken?: string;
   tableLabel?: string | null;
+  content?: ContentBundle;
 }
 
 declare global {
@@ -34,18 +37,20 @@ export function CustomerAuthScreen({
   pinLength,
   welcomeStampEnabled,
   stampsRequired,
+  rewardPickCount = 3,
   termsHtml,
   termsVersion,
   turnstileSiteKey,
   tableToken,
   tableLabel,
+  content,
 }: CustomerAuthScreenProps) {
   const [mode, setMode] = useState<"register" | "login">("register");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [pin, setPin] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [showTerms, setShowTerms] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,21 +80,24 @@ export function CustomerAuthScreen({
 
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setError(json.error ?? "Authentication failed");
+        setError(json.error ?? t(content, "msg.err_generic"));
         window.turnstile?.reset();
         return;
       }
 
-      window.location.href = "/";
+      window.location.href = tableToken ? `/t/${tableToken}` : "/";
     } catch {
-      setError("Network error. Please retry.");
+      setError(t(content, "msg.err_network"));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col justify-center bg-brand-bg px-4 py-6">
+    <main
+      id="join"
+      className="mx-auto flex min-h-[100dvh] max-w-md flex-col justify-center bg-brand-bg px-4 py-6"
+    >
       {turnstileSiteKey && (
         <Script
           src="https://challenges.cloudflare.com/turnstile/v0/api.js"
@@ -105,13 +113,15 @@ export function CustomerAuthScreen({
           {businessName}
           <span className="text-brand-caramel">.</span>
         </h1>
-        <p className="text-xs text-brand-muted">
-          {tagline}
-          {tableLabel ? ` · ${tableLabel}` : ""}
-        </p>
+        <p className="text-xs text-brand-muted">{tagline}</p>
+        {tableLabel && (
+          <span className="mt-2 inline-block rounded-full bg-brand-sand px-3 py-0.5 text-[11px] font-semibold text-brand-brown-light">
+            {tableLabel}
+          </span>
+        )}
       </div>
 
-      <div className="rounded-3xl border border-brand-line bg-brand-cream p-5 shadow-xl sm:p-6">
+      <section className="rounded-3xl border border-brand-line bg-brand-cream p-5 shadow-lg">
         <div className="mb-4 grid grid-cols-2 rounded-full bg-brand-sand p-1">
           <button
             type="button"
@@ -119,13 +129,13 @@ export function CustomerAuthScreen({
               setMode("register");
               setError(null);
             }}
-            className={`h-10 rounded-full text-xs font-bold transition ${
+            className={`min-h-[44px] rounded-full text-xs font-bold transition ${
               mode === "register"
                 ? "bg-brand-brown text-brand-cream"
                 : "text-brand-brown-light"
             }`}
           >
-            Join Card
+            {t(content, "auth.join_tab")}
           </button>
           <button
             type="button"
@@ -133,114 +143,125 @@ export function CustomerAuthScreen({
               setMode("login");
               setError(null);
             }}
-            className={`h-10 rounded-full text-xs font-bold transition ${
+            className={`min-h-[44px] rounded-full text-xs font-bold transition ${
               mode === "login"
                 ? "bg-brand-brown text-brand-cream"
                 : "text-brand-brown-light"
             }`}
           >
-            Member Login
+            {t(content, "auth.login_tab")}
           </button>
         </div>
 
-        <p className="mb-4 text-xs text-brand-muted">
-          {mode === "register"
-            ? `Collect ${stampsRequired} stamps for 3 rewards.${welcomeStampEnabled ? " Includes 1 welcome stamp!" : ""}`
-            : `Sign in with your mobile number and ${pinLength}-digit PIN.`}
+        <p className="mb-4 text-center text-xs text-brand-muted">
+          {welcomeStampEnabled
+            ? t(content, "auth.welcome_hint_bonus", {
+                required: stampsRequired,
+                pick: rewardPickCount,
+              })
+            : t(content, "auth.welcome_hint", {
+                required: stampsRequired,
+                pick: rewardPickCount,
+              })}
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           {mode === "register" && (
             <div>
-              <label className="mb-1 block text-[11px] font-bold uppercase text-brand-brown-light">
-                Your Name
+              <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-brand-brown-light">
+                {t(content, "auth.name_label")}
               </label>
               <div className="relative">
                 <User className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-brand-muted" />
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={60}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Full name"
-                  className="h-11 w-full rounded-xl border border-brand-line bg-white pl-9 pr-3 text-sm outline-none focus:border-brand-caramel"
+                  placeholder={t(content, "auth.name_ph")}
+                  className="h-11 w-full rounded-xl border border-brand-line bg-white pl-9 pr-3 text-sm text-brand-text outline-none focus:border-brand-caramel"
                 />
               </div>
             </div>
           )}
 
           <div>
-            <label className="mb-1 block text-[11px] font-bold uppercase text-brand-brown-light">
-              Mobile Number
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-brand-brown-light">
+              {t(content, "auth.phone_label")}
             </label>
             <div className="relative">
               <Phone className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-brand-muted" />
               <input
                 type="tel"
-                inputMode="numeric"
+                inputMode="tel"
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="10-digit mobile number"
-                className="h-11 w-full rounded-xl border border-brand-line bg-white pl-9 pr-3 text-sm outline-none focus:border-brand-caramel"
+                placeholder={t(content, "auth.phone_ph")}
+                className="h-11 w-full rounded-xl border border-brand-line bg-white pl-9 pr-3 text-sm text-brand-text outline-none focus:border-brand-caramel"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] font-bold uppercase text-brand-brown-light">
-              {pinLength}-Digit PIN
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-brand-brown-light">
+              {t(content, "auth.pin_label", { digits: pinLength })}
             </label>
             <div className="relative">
               <KeyRound className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-brand-muted" />
               <input
                 type="password"
                 inputMode="numeric"
-                maxLength={pinLength}
                 pattern={`\\d{${pinLength}}`}
                 required
+                minLength={pinLength}
+                maxLength={pinLength}
                 value={pin}
                 onChange={(e) =>
                   setPin(e.target.value.replace(/\D/g, "").slice(0, pinLength))
                 }
-                placeholder={`${pinLength} digits`}
-                className="h-11 w-full rounded-xl border border-brand-line bg-white pl-9 pr-3 text-sm tracking-widest outline-none focus:border-brand-caramel"
+                placeholder={t(content, "auth.pin_ph", { digits: pinLength })}
+                className="h-11 w-full rounded-xl border border-brand-line bg-white pl-9 pr-3 text-sm tracking-widest text-brand-text outline-none focus:border-brand-caramel"
               />
             </div>
           </div>
 
           {mode === "register" && (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-brand-bg p-2.5 text-xs text-brand-text">
+            <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs text-brand-text">
               <input
                 type="checkbox"
+                required
                 checked={acceptedTerms}
                 onChange={(e) => setAcceptedTerms(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-brand-brown"
+                className="mt-0.5 h-4 w-4 rounded border-brand-line accent-brand-brown"
               />
               <span>
-                I accept the{" "}
                 <button
                   type="button"
-                  onClick={() => setShowTerms(true)}
+                  onClick={() => setTermsOpen(true)}
                   className="font-bold text-brand-brown underline"
                 >
-                  Terms &amp; Conditions (v{termsVersion})
+                  {t(content, "sheet.terms_title", { version: termsVersion })}
                 </button>{" "}
-                and{" "}
+                ·{" "}
                 <Link href="/privacy" className="font-bold text-brand-brown underline">
-                  Privacy Policy
+                  {t(content, "sheet.privacy_link")}
                 </Link>
-                .
               </span>
             </label>
           )}
 
           {turnstileSiteKey && (
-            <div className="cf-turnstile" data-sitekey={turnstileSiteKey} />
+            <div className="cf-turnstile pt-1" data-sitekey={turnstileSiteKey} />
           )}
 
           {error && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+            >
               {error}
             </div>
           )}
@@ -248,30 +269,22 @@ export function CustomerAuthScreen({
           <button
             type="submit"
             disabled={loading}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand-caramel text-sm font-bold text-brand-brown transition hover:bg-brand-gold disabled:opacity-60"
+            className="min-h-[44px] w-full rounded-full bg-brand-caramel text-sm font-bold text-brand-brown transition hover:bg-brand-gold disabled:opacity-60"
           >
-            <span>
-              {loading
-                ? "Please wait..."
-                : mode === "register"
-                  ? "Create My Stamp Card"
-                  : "Open My Card"}
-            </span>
-            <ArrowRight className="h-4 w-4" />
+            {loading
+              ? t(content, "auth.submitting")
+              : mode === "register"
+                ? t(content, "auth.create_btn")
+                : t(content, "auth.login_btn")}
           </button>
         </form>
-
-        {mode === "login" && (
-          <p className="mt-3 text-center text-[11px] text-brand-muted">
-            Forgot PIN? Ask our counter cashier or manager to reset it after quick verification.
-          </p>
-        )}
-      </div>
+      </section>
 
       <BottomSheet
-        open={showTerms}
-        onClose={() => setShowTerms(false)}
-        title={`Terms & Conditions (v${termsVersion})`}
+        open={termsOpen}
+        onClose={() => setTermsOpen(false)}
+        closeLabel={t(content, "sheet.close_label")}
+        title={t(content, "sheet.terms_title", { version: termsVersion })}
       >
         <div
           className="space-y-2 text-xs leading-relaxed text-brand-text [&_li]:ml-4 [&_li]:list-disc [&_ul]:space-y-1.5"

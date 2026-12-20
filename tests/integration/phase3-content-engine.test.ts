@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   buildDefaultContentBundle,
+  CONTENT_REGISTRY_MAP,
+  ERROR_CODE_MESSAGE_KEYS,
   t,
 } from "@/lib/content/registry";
 import { sanitizePlainText, sanitizeRichText } from "@/lib/content/sanitize";
@@ -22,6 +24,7 @@ import {
 import {
   deleteMediaAsset,
   detectImageMagicBytes,
+  stripPngMetadata,
   uploadMediaAsset,
 } from "@/server/services/media-service";
 import { contentRevisions, mediaAssets, usersAdmin } from "@/server/db/schema";
@@ -218,9 +221,12 @@ describe("Phase 3: Content Engine, Security Validators, Media Magic Bytes & CI S
     expect(del.deleted).toBe(true);
   });
 
-  it("check-strings.mjs CI guard fails on hard-coded JSX string literals outside t('key')", () => {
+  it("check-strings.mjs CI guard fails on hard-coded JSX text, aria-label, placeholder, title, alt, and toast calls", () => {
     const tmpFile = path.join(os.tmpdir(), `bad-jsx-${Date.now()}.tsx`);
-    fs.writeFileSync(tmpFile, `export function Bad() { return <div>Hardcoded Hello</div>; }\n`);
+    fs.writeFileSync(
+      tmpFile,
+      `export function Bad() { const setError = (s: string) => s; setError("Bad toast"); return <div aria-label="Bad aria" placeholder="Bad ph">Hardcoded Hello</div>; }\n`
+    );
     try {
       expect(() =>
         execFileSync(process.execPath, ["scripts/check-strings.mjs", tmpFile], {
@@ -229,6 +235,41 @@ describe("Phase 3: Content Engine, Security Validators, Media Magic Bytes & CI S
       ).toThrow();
     } finally {
       fs.unlinkSync(tmpFile);
+    }
+  });
+
+  it("strips PNG metadata chunks, rejects oversized dimensions, and maps every error code to message_catalog", async () => {
+    // Inject fake tEXt chunk into PNG right before IEND
+    const textChunkPayload = Buffer.from("tEXtComment\0SecretEXIF");
+    const lenBuf = Buffer.alloc(4);
+    lenBuf.writeUInt32BE(textChunkPayload.length - 4, 0);
+    const crcBuf = Buffer.alloc(4);
+    const iendOffset = TINY_PNG.length - 12;
+    const dirtyPng = Buffer.concat([
+      TINY_PNG.subarray(0, iendOffset),
+      lenBuf,
+      textChunkPayload,
+      crcBuf,
+      TINY_PNG.subarray(iendOffset),
+    ]);
+    const cleaned = stripPngMetadata(dirtyPng);
+    expect(cleaned.includes(Buffer.from("SecretEXIF"))).toBe(false);
+    expect(cleaned.length).toBeLessThan(dirtyPng.length);
+
+    // Oversized PNG header (5000x5000 > 4096 cap) rejected
+    const hugePng = Buffer.from(TINY_PNG);
+    hugePng.writeUInt32BE(5000, 16);
+    hugePng.writeUInt32BE(5000, 20);
+    await expect(
+      uploadMediaAsset(
+        { businessId: ctx.businessId, ownerId, bytes: hugePng, altText: "Too big" },
+        ctx.db
+      )
+    ).rejects.toMatchObject({ code: "IMAGE_DIMENSIONS_EXCEEDED" });
+
+    // Every mapped error code resolves to a real key in CONTENT_REGISTRY_MAP
+    for (const [code, msgKey] of Object.entries(ERROR_CODE_MESSAGE_KEYS)) {
+      expect(CONTENT_REGISTRY_MAP.has(msgKey), `Missing key ${msgKey} for ${code}`).toBe(true);
     }
   });
 });

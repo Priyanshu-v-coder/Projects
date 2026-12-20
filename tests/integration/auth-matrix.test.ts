@@ -8,6 +8,7 @@ import { POST as custRegisterPost } from "@/app/api/customer/register/route";
 import { POST as custLoginPost } from "@/app/api/customer/login/route";
 import { GET as custCardGet } from "@/app/api/customer/card/route";
 import { POST as custLogoutPost } from "@/app/api/customer/logout/route";
+import { POST as custNewCardPost } from "@/app/api/customer/new-card/route";
 import { POST as custPinPost } from "@/app/api/customer/pin/route";
 import { POST as custTcPost } from "@/app/api/customer/tc-accept/route";
 import { POST as custRedeemPost, DELETE as custRedeemDelete } from "@/app/api/customer/redemptions/route";
@@ -221,6 +222,7 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
       { route: "POST /api/customer/tc-accept", expectedAllowed: ["customer"], invoke: (r) => custTcPost(makeReq("/api/customer/tc-accept", "POST", r, {})) },
       { route: "POST /api/customer/redemptions", expectedAllowed: ["customer"], invoke: (r) => custRedeemPost(makeReq("/api/customer/redemptions", "POST", r, { rewardItemIds: [] })) },
       { route: "GET /api/customer/export", expectedAllowed: ["customer"], invoke: (r) => custExportGet(makeReq("/api/customer/export", "GET", r)) },
+      { route: "POST /api/customer/new-card", expectedAllowed: ["customer"], invoke: (r) => custNewCardPost(makeReq("/api/customer/new-card", "POST", r, {})) },
 
       // Cashier protected routes (real records -> 200)
       { route: "GET /api/cashier/search", expectedAllowed: ["cashier"], invoke: (r) => cashierSearchGet(makeReq("/api/cashier/search?q=9300010001", "GET", r)) },

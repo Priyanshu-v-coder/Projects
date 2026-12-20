@@ -3,6 +3,7 @@ import { validateRoleSession } from "@/server/auth/session";
 import { getEnv } from "@/server/config/env";
 import { ensureDbReady } from "@/server/db";
 import { tables, termsVersions } from "@/server/db/schema";
+import { getPublishedContentBundle } from "@/server/services/content-service";
 import {
   getCustomerCardView,
   getDefaultBusinessAndSettings,
@@ -35,12 +36,13 @@ export default async function TableEntryPage({
     }
   }
 
-  const { biz, cfg } = await getDefaultBusinessAndSettings();
+  const { biz, cfg } = await getDefaultBusinessAndSettings(db);
   const [terms] = await db
     .select()
     .from(termsVersions)
     .where(and(eq(termsVersions.businessId, biz.id), eq(termsVersions.isCurrent, true)))
     .limit(1);
+  const content = await getPublishedContentBundle(biz.id, db);
 
   return (
     <CustomerAuthScreen
@@ -49,11 +51,13 @@ export default async function TableEntryPage({
       pinLength={cfg.pinLength}
       welcomeStampEnabled={cfg.welcomeStampEnabled}
       stampsRequired={cfg.stampsRequired}
+      rewardPickCount={cfg.rewardPickCount}
       termsHtml={terms?.bodyHtmlSanitized ?? ""}
       termsVersion={terms?.version ?? 1}
       turnstileSiteKey={getEnv().turnstileSiteKey || undefined}
       tableToken={tbl ? tableToken : undefined}
       tableLabel={tbl?.label ?? null}
+      content={content}
     />
   );
 }

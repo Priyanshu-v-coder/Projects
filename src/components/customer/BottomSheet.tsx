@@ -7,10 +7,17 @@ interface BottomSheetProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  closeLabel?: string;
   children: React.ReactNode;
 }
 
-export function BottomSheet({ open, onClose, title, children }: BottomSheetProps) {
+export function BottomSheet({
+  open,
+  onClose,
+  title,
+  closeLabel = "Close",
+  children,
+}: BottomSheetProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -39,7 +46,7 @@ export function BottomSheet({ open, onClose, title, children }: BottomSheetProps
           <button
             type="button"
             onClick={onClose}
-            aria-label={`Close ${title}`}
+            aria-label={`${closeLabel} ${title}`}
             className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-sand text-brand-brown hover:bg-brand-gold"
           >
             <X className="h-5 w-5" />
