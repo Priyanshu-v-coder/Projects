@@ -73,10 +73,23 @@ jobs:
           npm run db:migrate
           npm test
 
+      - name: Install PostgreSQL 16 client tools (PGDG)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          /usr/lib/postgresql/16/bin/pg_dump --version
+          /usr/lib/postgresql/16/bin/pg_restore --version
+
       - name: Backup & restore drill (PostgreSQL 16)
         run: |
           chmod +x scripts/backup-restore-drill.sh
-          SOURCE_DATABASE_URL="$DATABASE_URL" ./scripts/backup-restore-drill.sh
+          PATH="/usr/lib/postgresql/16/bin:$PATH" SOURCE_DATABASE_URL="$DATABASE_URL" ./scripts/backup-restore-drill.sh
 
       - name: Build Next.js
         run: npm run build
