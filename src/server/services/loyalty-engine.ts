@@ -44,6 +44,98 @@ export function addCalendarMonths(date: Date, months: number): Date {
   return result;
 }
 
+/**
+ * Strictly parses a rupee bill input (string or number) into integer paise.
+ * Rejects empty, non-numeric, zero, negative, >2 decimal places, and >maxPaise.
+ */
+export function parseBillRupeesToPaise(
+  raw: string | number | undefined | null,
+  maxBillAmountPaise = 10_000_000
+): number {
+  if (raw === undefined || raw === null || raw === "") {
+    throw new LoyaltyError("Bill amount is required", 400, "BILL_REQUIRED");
+  }
+  const str = typeof raw === "number" ? String(raw) : raw.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(str)) {
+    throw new LoyaltyError(
+      "Enter a valid positive bill amount with up to 2 decimal places",
+      400,
+      "INVALID_BILL_AMOUNT"
+    );
+  }
+  const [rupeesPart = "0", paisePart = ""] = str.split(".");
+  const rupees = Number(rupeesPart);
+  const paise = Number(paisePart.padEnd(2, "0"));
+  if (!Number.isSafeInteger(rupees) || !Number.isSafeInteger(paise)) {
+    throw new LoyaltyError("Bill amount is too large", 400, "INVALID_BILL_AMOUNT");
+  }
+  const totalPaise = rupees * 100 + paise;
+  if (totalPaise <= 0) {
+    throw new LoyaltyError(
+      "Bill amount must be greater than zero",
+      400,
+      "INVALID_BILL_AMOUNT"
+    );
+  }
+  if (totalPaise > maxBillAmountPaise) {
+    throw new LoyaltyError(
+      `Bill amount exceeds maximum allowed limit`,
+      400,
+      "BILL_ABOVE_MAX"
+    );
+  }
+  return totalPaise;
+}
+
+async function persistRejectedStampAttempt(
+  db: AppDatabase,
+  params: {
+    businessId: string;
+    customerId: string;
+    cycleId: string;
+    actorType: "cashier" | "admin";
+    actorId: string;
+    tableId?: string;
+    billAmountPaise: number | null;
+    billReference: string | null;
+    rejectReason: string;
+    localDate: string;
+    now: Date;
+    previousBalance?: number | null;
+  }
+) {
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(stampEvents).values({
+        businessId: params.businessId,
+        customerId: params.customerId,
+        cycleId: params.cycleId,
+        type: "earn",
+        delta: 0,
+        actorType: params.actorType,
+        actorId: params.actorId,
+        tableId: params.tableId ?? null,
+        billAmount:
+          params.billAmountPaise !== null
+            ? (params.billAmountPaise / 100).toFixed(2)
+            : null,
+        billAmountPaise: params.billAmountPaise,
+        billReference: params.billReference,
+        previousBalance: params.previousBalance ?? null,
+        newBalance: params.previousBalance ?? null,
+        rejected: true,
+        rejectReason: params.rejectReason,
+        reason: params.rejectReason,
+        idempotencyKey: `rej-${crypto.randomUUID()}`,
+        localDate: params.localDate,
+        createdAt: params.now,
+      });
+    });
+  } catch {
+    // Best-effort rejected attempt logging should never mask original error
+  }
+}
+
 type TxType = Parameters<Parameters<AppDatabase["transaction"]>[0]>[0];
 
 async function getBusinessAndSettingsTx(tx: TxType, businessId: string) {
@@ -120,6 +212,8 @@ export async function syncCycleExpiryTx(
       type: "expire",
       delta: -cycle.stampsCount,
       actorType: "system",
+      previousBalance: cycle.stampsCount,
+      newBalance: 0,
       reason: activeExpired
         ? "Stamps expired after cycle window"
         : "Completed card claim window expired",
@@ -148,8 +242,10 @@ export async function issueStamp(
     actorType: "cashier" | "admin";
     actorId: string;
     idempotencyKey: string;
-    billAmount?: number;
+    billAmount?: number | string;
+    billReference?: string;
     tableId?: string;
+    actorNameSnapshot?: string;
     now?: Date;
     ipHash?: string;
   },
@@ -157,6 +253,15 @@ export async function issueStamp(
 ) {
   const db = dbOverride ?? getDb();
   const now = params.now ?? new Date();
+  const rejectState: {
+    current: {
+      cycleId: string;
+      localDate: string;
+      billAmountPaise: number | null;
+      billReference: string | null;
+      previousBalance: number | null;
+    } | null;
+  } = { current: null };
 
   try {
     return await db.transaction(async (tx) => {
@@ -182,6 +287,38 @@ export async function issueStamp(
 
       const { biz, cfg } = await getBusinessAndSettingsTx(tx, params.businessId);
       const localDate = getLocalDate(now, biz.timezone);
+      const cleanBillRef = params.billReference?.trim() || null;
+
+      // Capture latest cycle ID upfront for separate-tx rejected attempt logging
+      const [latestCycle] = await tx
+        .select({ id: cardCycles.id, status: cardCycles.status, stampsCount: cardCycles.stampsCount })
+        .from(cardCycles)
+        .where(
+          and(
+            eq(cardCycles.businessId, params.businessId),
+            eq(cardCycles.customerId, params.customerId)
+          )
+        )
+        .orderBy(desc(cardCycles.createdAt))
+        .limit(1);
+
+      // Parse bill amount in integer paise (mandatory for cashier, optional for owner)
+      let billAmountPaise: number | null = null;
+      if (params.billAmount !== undefined && params.billAmount !== null && params.billAmount !== "") {
+        billAmountPaise = parseBillRupeesToPaise(params.billAmount, cfg.maxBillAmountPaise);
+      } else if (params.actorType === "cashier") {
+        throw new LoyaltyError("Bill amount is required", 400, "BILL_REQUIRED");
+      }
+
+      if (latestCycle) {
+        rejectState.current = {
+          cycleId: latestCycle.id,
+          localDate,
+          billAmountPaise,
+          billReference: cleanBillRef,
+          previousBalance: latestCycle.stampsCount,
+        };
+      }
 
       // 2. Lock customer row
       const [cust] = await tx
@@ -200,10 +337,10 @@ export async function issueStamp(
         throw new LoyaltyError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
       }
       if (cust.status === "blocked") {
-        throw new LoyaltyError("Customer account is blocked", 403, "CUSTOMER_BLOCKED");
+        throw new LoyaltyError("Customer account is blocked or deactivated", 403, "CUSTOMER_BLOCKED");
       }
 
-      // 3. Staff blocklist check (only restricts cashiers; admins can override if needed)
+      // 3. Staff blocklist check (only restricts cashiers; owners can override)
       if (
         params.actorType === "cashier" &&
         cfg.staffPhoneBlocklist.includes(cust.phoneE164)
@@ -215,14 +352,48 @@ export async function issueStamp(
         );
       }
 
-      // 4. Optional minimum bill amount check
-      const minBill = Number(cfg.minBillAmount);
-      if (minBill > 0 && (params.billAmount ?? 0) < minBill) {
-        throw new LoyaltyError(
-          `Minimum qualifying bill is ${biz.currency} ${minBill}`,
-          400,
-          "MIN_BILL_NOT_MET"
-        );
+      // 4. Bill rules for cashier stamps (min bill & optional unique bill reference per day)
+      if (params.actorType === "cashier") {
+        if (cfg.minBillAmountPaise > 0 && (billAmountPaise ?? 0) < cfg.minBillAmountPaise) {
+          const minRupees = (cfg.minBillAmountPaise / 100).toFixed(
+            cfg.minBillAmountPaise % 100 === 0 ? 0 : 2
+          );
+          throw new LoyaltyError(
+            `Minimum qualifying bill is ${cfg.currencySymbol}${minRupees}`,
+            400,
+            "MIN_BILL_NOT_MET"
+          );
+        }
+        if (cfg.requireBillReference && !cleanBillRef) {
+          throw new LoyaltyError(
+            "Bill / receipt reference number is required",
+            400,
+            "BILL_REF_REQUIRED"
+          );
+        }
+      }
+
+      if (cleanBillRef) {
+        const [dupRef] = await tx
+          .select({ id: stampEvents.id })
+          .from(stampEvents)
+          .where(
+            and(
+              eq(stampEvents.businessId, params.businessId),
+              eq(stampEvents.localDate, localDate),
+              eq(stampEvents.billReference, cleanBillRef),
+              eq(stampEvents.rejected, false),
+              eq(stampEvents.voided, false)
+            )
+          )
+          .limit(1);
+        if (dupRef) {
+          throw new LoyaltyError(
+            "This bill reference has already been used today",
+            409,
+            "DUPLICATE_BILL_REFERENCE"
+          );
+        }
       }
 
       // 5. Lazy cycle expiry check
@@ -242,25 +413,58 @@ export async function issueStamp(
         );
       }
 
-      // 6. Daily limit check (non-voided earn events on localDate)
-      const todayEarns = await tx
-        .select({ id: stampEvents.id })
-        .from(stampEvents)
-        .where(
-          and(
-            eq(stampEvents.customerId, cust.id),
-            eq(stampEvents.type, "earn"),
-            eq(stampEvents.voided, false),
-            eq(stampEvents.localDate, localDate)
-          )
-        );
-
-      if (todayEarns.length >= cfg.maxStampsPerDay) {
+      // Expired card cannot collect stamps when new_card_mode = customer_requests
+      if (
+        !cycle &&
+        latestCycle &&
+        (latestCycle.status === "expired" || latestCycle.status === "archived") &&
+        cfg.newCardMode === "customer_requests"
+      ) {
         throw new LoyaltyError(
-          "Daily stamp limit reached for today",
+          "Your card has expired. Request a new card to collect stamps.",
           409,
-          "DAILY_LIMIT_REACHED"
+          "CARD_EXPIRED"
         );
+      }
+
+      // If lazy expiry just expired the open cycle under customer_requests, block stamp too
+      if (!cycle && latestCycle && cfg.newCardMode === "customer_requests") {
+        const [recheck] = await tx
+          .select({ status: cardCycles.status })
+          .from(cardCycles)
+          .where(eq(cardCycles.id, latestCycle.id))
+          .limit(1);
+        if (recheck && (recheck.status === "expired" || recheck.status === "archived")) {
+          throw new LoyaltyError(
+            "Your card has expired. Request a new card to collect stamps.",
+            409,
+            "CARD_EXPIRED"
+          );
+        }
+      }
+
+      // 6. Daily limit check (non-voided, non-rejected earn events on localDate)
+      if (cfg.dailyLimitEnabled) {
+        const todayEarns = await tx
+          .select({ id: stampEvents.id })
+          .from(stampEvents)
+          .where(
+            and(
+              eq(stampEvents.customerId, cust.id),
+              eq(stampEvents.type, "earn"),
+              eq(stampEvents.voided, false),
+              eq(stampEvents.rejected, false),
+              eq(stampEvents.localDate, localDate)
+            )
+          );
+
+        if (todayEarns.length >= cfg.maxStampsPerDay) {
+          throw new LoyaltyError(
+            "Daily stamp limit reached for today",
+            409,
+            "DAILY_LIMIT_REACHED"
+          );
+        }
       }
 
       // 7. Cooldown check against last active earn stamp
@@ -272,7 +476,8 @@ export async function issueStamp(
             and(
               eq(stampEvents.customerId, cust.id),
               eq(stampEvents.type, "earn"),
-              eq(stampEvents.voided, false)
+              eq(stampEvents.voided, false),
+              eq(stampEvents.rejected, false)
             )
           )
           .orderBy(desc(stampEvents.createdAt))
@@ -292,26 +497,59 @@ export async function issueStamp(
         }
       }
 
-      // 8. Create fresh active cycle if none exists (after expiry or new reset)
+      // 8. Create fresh active cycle if none exists (automatic_on_next_visit or fresh member)
       if (!cycle) {
         const expiresAt = addCalendarMonths(now, cfg.expiryMonths);
+        let carryCount = 0;
+        let carryFromId: string | null = null;
+        if (
+          latestCycle &&
+          (latestCycle.status === "expired" || latestCycle.status === "archived") &&
+          cfg.carryForwardMode === "up_to_n" &&
+          cfg.carryForwardMax > 0
+        ) {
+          carryCount = Math.min(
+            latestCycle.stampsCount,
+            cfg.carryForwardMax,
+            Math.max(0, cfg.stampsRequired - 1)
+          );
+          carryFromId = latestCycle.id;
+        }
         const [createdCycle] = await tx
           .insert(cardCycles)
           .values({
             businessId: params.businessId,
             customerId: cust.id,
             status: "active",
-            stampsCount: 0,
+            stampsCount: carryCount,
             stampsRequired: cfg.stampsRequired,
             startedAt: now,
             expiresAt,
+            carriedForwardFromCycleId: carryFromId,
           })
           .returning();
         if (!createdCycle) throw new Error("Failed to create card cycle");
         cycle = createdCycle;
+        if (carryCount > 0) {
+          await tx.insert(stampEvents).values({
+            businessId: params.businessId,
+            customerId: cust.id,
+            cycleId: cycle.id,
+            type: "carry_forward",
+            delta: carryCount,
+            actorType: "system",
+            previousBalance: 0,
+            newBalance: carryCount,
+            reason: `Carried forward from expired cycle ${carryFromId}`,
+            idempotencyKey: `cf-${cycle.id}`,
+            localDate,
+            createdAt: now,
+          });
+        }
       }
 
-      const nextCount = cycle.stampsCount + 1;
+      const previousBalance = cycle.stampsCount;
+      const nextCount = previousBalance + 1;
       const reachedGoal = nextCount >= cycle.stampsRequired;
       const startedAt = cycle.startedAt ?? now;
       const expiresAt = cycle.expiresAt ?? addCalendarMonths(now, cfg.expiryMonths);
@@ -343,9 +581,19 @@ export async function issueStamp(
           delta: 1,
           actorType: params.actorType,
           actorId: params.actorId,
+          actorNameSnapshot: params.actorNameSnapshot ?? null,
           tableId: params.tableId ?? null,
-          billAmount: params.billAmount !== undefined ? String(params.billAmount) : null,
-          reason: "Counter purchase stamp",
+          billAmount:
+            billAmountPaise !== null ? (billAmountPaise / 100).toFixed(2) : null,
+          billAmountPaise,
+          billReference: cleanBillRef,
+          previousBalance,
+          newBalance: nextCount,
+          rejected: false,
+          reason:
+            params.actorType === "admin"
+              ? "Manual owner stamp"
+              : "Counter purchase stamp",
           idempotencyKey: params.idempotencyKey,
           localDate,
           createdAt: now,
@@ -367,10 +615,13 @@ export async function issueStamp(
         action: "stamp.issued",
         entityType: "stamp_event",
         entityId: event?.id,
+        before: { stampsCount: previousBalance },
         after: {
           customerId: cust.id,
           cycleId: cycle.id,
           stampsCount: nextCount,
+          billAmountPaise,
+          billReference: cleanBillRef,
           completed: reachedGoal,
         },
         ipHash: params.ipHash,
@@ -383,12 +634,50 @@ export async function issueStamp(
       };
     });
   } catch (err) {
+    const rejectCtx = rejectState.current;
+    if (err instanceof LoyaltyError && rejectCtx) {
+      await persistRejectedStampAttempt(db, {
+        businessId: params.businessId,
+        customerId: params.customerId,
+        cycleId: rejectCtx.cycleId,
+        actorType: params.actorType,
+        actorId: params.actorId,
+        tableId: params.tableId,
+        billAmountPaise: rejectCtx.billAmountPaise,
+        billReference: rejectCtx.billReference,
+        rejectReason: `${err.code}: ${err.message}`,
+        localDate: rejectCtx.localDate,
+        now,
+        previousBalance: rejectCtx.previousBalance,
+      });
+    }
     if (isPgUniqueViolation(err)) {
-      throw new LoyaltyError(
-        "Daily stamp limit already recorded",
+      const msg = err instanceof Error ? err.message : "";
+      const isBillRef = msg.includes("uniq_bill_reference");
+      const wrapped = new LoyaltyError(
+        isBillRef
+          ? "This bill reference has already been used today"
+          : "Daily stamp limit already recorded",
         409,
-        "DAILY_LIMIT_REACHED"
+        isBillRef ? "DUPLICATE_BILL_REFERENCE" : "DAILY_LIMIT_REACHED"
       );
+      if (rejectCtx) {
+        await persistRejectedStampAttempt(db, {
+          businessId: params.businessId,
+          customerId: params.customerId,
+          cycleId: rejectCtx.cycleId,
+          actorType: params.actorType,
+          actorId: params.actorId,
+          tableId: params.tableId,
+          billAmountPaise: rejectCtx.billAmountPaise,
+          billReference: rejectCtx.billReference,
+          rejectReason: `${wrapped.code}: ${wrapped.message}`,
+          localDate: rejectCtx.localDate,
+          now,
+          previousBalance: rejectCtx.previousBalance,
+        });
+      }
+      throw wrapped;
     }
     throw err;
   }
@@ -410,7 +699,7 @@ export async function voidStamp(
   const now = params.now ?? new Date();
 
   return db.transaction(async (tx) => {
-    const { biz } = await getBusinessAndSettingsTx(tx, params.businessId);
+    const { biz, cfg } = await getBusinessAndSettingsTx(tx, params.businessId);
 
     const [ev] = await tx
       .select()
@@ -434,6 +723,13 @@ export async function voidStamp(
     }
 
     if (params.actorType === "cashier") {
+      if (cfg.cashierUndoWindowMinutes <= 0) {
+        throw new LoyaltyError(
+          "Cashier undo is disabled. Ask the Owner to void or adjust this stamp.",
+          403,
+          "CASHIER_UNDO_DISABLED"
+        );
+      }
       if (ev.actorId !== params.actorId) {
         throw new LoyaltyError(
           "Cashiers can only void their own stamps",
@@ -442,9 +738,9 @@ export async function voidStamp(
         );
       }
       const ageMs = now.getTime() - ev.createdAt.getTime();
-      if (ageMs > 10 * 60_000) {
+      if (ageMs > cfg.cashierUndoWindowMinutes * 60_000) {
         throw new LoyaltyError(
-          "10-minute cashier void window has expired",
+          `${cfg.cashierUndoWindowMinutes}-minute cashier void window has expired`,
           403,
           "VOID_WINDOW_EXPIRED"
         );
@@ -471,6 +767,9 @@ export async function voidStamp(
       .set({ status: "cancelled", updatedAt: now })
       .where(and(eq(redemptions.cycleId, cycle.id), eq(redemptions.status, "pending")));
 
+    const previousBalance = cycle.stampsCount;
+    const nextCount = Math.max(0, previousBalance - 1);
+
     const [voidEvent] = await tx
       .insert(stampEvents)
       .values({
@@ -481,6 +780,8 @@ export async function voidStamp(
         delta: -1,
         actorType: params.actorType,
         actorId: params.actorId,
+        previousBalance,
+        newBalance: nextCount,
         reason: params.reason,
         idempotencyKey: `void-${ev.id}`,
         localDate: getLocalDate(now, biz.timezone),
@@ -496,7 +797,6 @@ export async function voidStamp(
       })
       .where(eq(stampEvents.id, ev.id));
 
-    const nextCount = Math.max(0, cycle.stampsCount - 1);
     const [updatedCycle] = await tx
       .update(cardCycles)
       .set({
@@ -661,6 +961,14 @@ export async function adjustStamps(
 ) {
   const db = dbOverride ?? getDb();
   const now = params.now ?? new Date();
+  const cleanReason = params.reason?.trim() ?? "";
+  if (cleanReason.length < 3) {
+    throw new LoyaltyError(
+      "A mandatory reason (at least 3 characters) is required for stamp adjustments",
+      400,
+      "REASON_REQUIRED"
+    );
+  }
 
   return db.transaction(async (tx) => {
     const { biz, cfg } = await getBusinessAndSettingsTx(tx, params.businessId);
@@ -726,11 +1034,13 @@ export async function adjustStamps(
         businessId: params.businessId,
         customerId: cust.id,
         cycleId: cycle.id,
-        type: "adjust",
+        type: actualDelta > 0 ? "adjust_add" : "adjust_remove",
         delta: actualDelta,
         actorType: "admin",
         actorId: params.adminId,
-        reason: params.reason,
+        previousBalance: beforeCount,
+        newBalance: nextCount,
+        reason: cleanReason,
         idempotencyKey: `adj-${crypto.randomUUID()}`,
         localDate: getLocalDate(now, biz.timezone),
         createdAt: now,
@@ -1126,6 +1436,12 @@ export async function runDailyExpiryAndReconcile(
       }
     }
 
+    // 2. Archive expired cycles (expired -> archived; never deleted)
+    await db
+      .update(cardCycles)
+      .set({ status: "archived", archivedAt: now, updatedAt: now })
+      .where(and(eq(cardCycles.businessId, biz.id), eq(cardCycles.status, "expired")));
+
     // Reconcile stampsCount on open cycles against sum(stamp_events.delta)
     const openCycles = await db
       .select()
@@ -1152,4 +1468,167 @@ export async function runDailyExpiryAndReconcile(
   }
 
   return { expiredCount, mismatches };
+}
+
+/**
+ * Issues a new active card cycle after expiry (customer "Get new card" or Owner action).
+ * Enforces one open card per customer via row lock + partial unique index.
+ * Optional carry-forward is capped strictly at stamps_required - 1.
+ */
+export async function requestNewCardAfterExpiry(
+  params: {
+    businessId: string;
+    customerId: string;
+    actorType: "customer" | "admin";
+    actorId: string;
+    carryForwardOverride?: number;
+    now?: Date;
+    ipHash?: string;
+  },
+  dbOverride?: AppDatabase
+) {
+  const db = dbOverride ?? getDb();
+  const now = params.now ?? new Date();
+
+  try {
+    return await db.transaction(async (tx) => {
+      const { biz, cfg } = await getBusinessAndSettingsTx(tx, params.businessId);
+      const localDate = getLocalDate(now, biz.timezone);
+
+      const [cust] = await tx
+        .select()
+        .from(customers)
+        .where(
+          and(
+            eq(customers.id, params.customerId),
+            eq(customers.businessId, params.businessId),
+            isNull(customers.deletedAt)
+          )
+        )
+        .for("update");
+
+      if (!cust) throw new LoyaltyError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
+      if (cust.status !== "active") {
+        throw new LoyaltyError("Customer account is deactivated", 403, "CUSTOMER_BLOCKED");
+      }
+
+      const openCycle = await syncCycleExpiryTx(
+        tx,
+        params.businessId,
+        cust.id,
+        biz.timezone,
+        now
+      );
+      if (openCycle) {
+        throw new LoyaltyError(
+          "An active card already exists for this customer",
+          409,
+          "ACTIVE_CARD_EXISTS"
+        );
+      }
+
+      const [prevCycle] = await tx
+        .select()
+        .from(cardCycles)
+        .where(
+          and(
+            eq(cardCycles.businessId, params.businessId),
+            eq(cardCycles.customerId, cust.id),
+            inArray(cardCycles.status, ["expired", "archived"])
+          )
+        )
+        .orderBy(desc(cardCycles.createdAt))
+        .limit(1);
+
+      if (prevCycle && prevCycle.status === "expired") {
+        await tx
+          .update(cardCycles)
+          .set({ status: "archived", archivedAt: now, updatedAt: now })
+          .where(eq(cardCycles.id, prevCycle.id));
+      }
+
+      const maxAllowedCarry = Math.max(0, cfg.stampsRequired - 1);
+      let carryCount = 0;
+      if (prevCycle) {
+        if (params.actorType === "admin" && params.carryForwardOverride !== undefined) {
+          carryCount = Math.max(
+            0,
+            Math.min(params.carryForwardOverride, maxAllowedCarry)
+          );
+        } else if (cfg.carryForwardMode === "up_to_n" && cfg.carryForwardMax > 0) {
+          carryCount = Math.min(
+            prevCycle.stampsCount,
+            cfg.carryForwardMax,
+            maxAllowedCarry
+          );
+        }
+      }
+
+      const hasStarted = carryCount > 0;
+      const [newCycle] = await tx
+        .insert(cardCycles)
+        .values({
+          businessId: params.businessId,
+          customerId: cust.id,
+          status: "active",
+          stampsCount: carryCount,
+          stampsRequired: cfg.stampsRequired,
+          startedAt: hasStarted ? now : null,
+          expiresAt: hasStarted ? addCalendarMonths(now, cfg.expiryMonths) : null,
+          carriedForwardFromCycleId: prevCycle?.id ?? null,
+        })
+        .returning();
+
+      if (!newCycle) throw new Error("Failed to create new card cycle");
+
+      let carryEvent = null;
+      if (carryCount > 0) {
+        const [ev] = await tx
+          .insert(stampEvents)
+          .values({
+            businessId: params.businessId,
+            customerId: cust.id,
+            cycleId: newCycle.id,
+            type: "carry_forward",
+            delta: carryCount,
+            actorType: params.actorType,
+            actorId: params.actorId,
+            previousBalance: 0,
+            newBalance: carryCount,
+            reason: `Carried forward from expired cycle ${prevCycle?.id ?? ""}`.trim(),
+            idempotencyKey: `cf-${newCycle.id}`,
+            localDate,
+            createdAt: now,
+          })
+          .returning();
+        carryEvent = ev;
+      }
+
+      await writeAuditLog(tx as unknown as AppDatabase, {
+        businessId: params.businessId,
+        actorId: params.actorId,
+        role: params.actorType,
+        action: "cycle.new_card_issued",
+        entityType: "card_cycle",
+        entityId: newCycle.id,
+        after: {
+          customerId: cust.id,
+          carriedForwardFromCycleId: prevCycle?.id ?? null,
+          carryForwardStamps: carryCount,
+        },
+        ipHash: params.ipHash,
+      });
+
+      return { cycle: newCycle, carryEvent };
+    });
+  } catch (err) {
+    if (isPgUniqueViolation(err)) {
+      throw new LoyaltyError(
+        "An active card already exists for this customer",
+        409,
+        "ACTIVE_CARD_EXISTS"
+      );
+    }
+    throw err;
+  }
 }

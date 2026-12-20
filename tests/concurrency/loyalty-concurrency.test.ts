@@ -13,6 +13,7 @@ import {
   cardCycles,
   customers,
   rewardItems,
+  settings,
   usersAdmin,
   usersCashier,
 } from "@/server/db/schema";
@@ -26,6 +27,15 @@ describe("Concurrency Suite (50 stamps, 20 redeems, parallel merge, parallel bul
 
   beforeAll(async () => {
     ctx = await createTestDb({ includeDemo: true });
+    await ctx.db
+      .update(settings)
+      .set({
+        welcomeStampEnabled: true,
+        minBillAmountPaise: 0,
+        minBillAmount: "0",
+        cashierUndoWindowMinutes: 10,
+      })
+      .where(eq(settings.businessId, ctx.businessId));
     const [cashier] = await ctx.db.select().from(usersCashier).limit(1);
     const [adm] = await ctx.db.select().from(usersAdmin).limit(1);
     cashierId = cashier!.id;
@@ -57,6 +67,7 @@ describe("Concurrency Suite (50 stamps, 20 redeems, parallel merge, parallel bul
             actorType: "cashier",
             actorId: cashierId,
             idempotencyKey: `race-stamp-${idx}`,
+            billAmount: "450",
           },
           ctx.db
         )
@@ -139,11 +150,11 @@ describe("Concurrency Suite (50 stamps, 20 redeems, parallel merge, parallel bul
     );
 
     const s1 = await issueStamp(
-      { businessId: ctx.businessId, customerId: c1.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "br-s1" },
+      { businessId: ctx.businessId, customerId: c1.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "br-s1", billAmount: "450" },
       ctx.db
     );
     const s2 = await issueStamp(
-      { businessId: ctx.businessId, customerId: c2.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "br-s2" },
+      { businessId: ctx.businessId, customerId: c2.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "br-s2", billAmount: "450" },
       ctx.db
     );
 

@@ -30,6 +30,16 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
 
   beforeAll(async () => {
     ctx = await createTestDb({ includeDemo: true });
+    await ctx.db
+      .update(settings)
+      .set({
+        welcomeStampEnabled: true,
+        minBillAmountPaise: 0,
+        minBillAmount: "0",
+        cashierUndoWindowMinutes: 10,
+        newCardMode: "automatic_on_next_visit",
+      })
+      .where(eq(settings.businessId, ctx.businessId));
     const [cashier] = await ctx.db.select().from(usersCashier).limit(1);
     cashierId = cashier!.id;
     const { usersAdmin } = await import("@/server/db/schema");
@@ -64,6 +74,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
         actorType: "cashier",
         actorId: cashierId,
         idempotencyKey: "idem-neha-1",
+        billAmount: "450",
         now: day1,
       },
       ctx.db
@@ -78,6 +89,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
         actorType: "cashier",
         actorId: cashierId,
         idempotencyKey: "idem-neha-1",
+        billAmount: "450",
         now: day1,
       },
       ctx.db
@@ -94,6 +106,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
           actorType: "cashier",
           actorId: cashierId,
           idempotencyKey: "idem-neha-2",
+          billAmount: "450",
           now: new Date(day1.getTime() + 5 * 60_000),
         },
         ctx.db
@@ -109,6 +122,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
           actorType: "cashier",
           actorId: cashierId,
           idempotencyKey: "idem-neha-3",
+          billAmount: "450",
           now: new Date(day1.getTime() + 20 * 60_000),
         },
         ctx.db
@@ -137,6 +151,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
         actorType: "cashier",
         actorId: cashierId,
         idempotencyKey: "idem-neha-4",
+        billAmount: "450",
         now: new Date(day1.getTime() + 65 * 60_000),
       },
       ctx.db
@@ -183,6 +198,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
           actorType: "cashier",
           actorId: cashierId,
           idempotencyKey: "idem-blocklist-1",
+          billAmount: "450",
         },
         ctx.db
       )
@@ -227,6 +243,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
           actorType: "cashier",
           actorId: cashierId,
           idempotencyKey: "idem-over-12",
+          billAmount: "450",
           now: new Date("2026-12-05T06:00:00.000Z"),
         },
         ctx.db
@@ -336,6 +353,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
         actorType: "cashier",
         actorId: cashierId,
         idempotencyKey: "idem-exp-1",
+        billAmount: "450",
         now: new Date("2026-01-11T06:00:00.000Z"),
       },
       ctx.db
@@ -367,6 +385,7 @@ describe("Phase 3: Loyalty Engine Rules, Expiry, Void, Catalog & Redemption", ()
         actorType: "cashier",
         actorId: cashierId,
         idempotencyKey: "idem-exp-fresh",
+        billAmount: "450",
         now: afterTwoMonths,
       },
       ctx.db

@@ -15,7 +15,7 @@ import {
   adjustStamps,
   createPendingRedemption,
 } from "@/server/services/loyalty-engine";
-import { rewardItems, usersAdmin, usersCashier } from "@/server/db/schema";
+import { rewardItems, settings, usersAdmin, usersCashier } from "@/server/db/schema";
 import { POST as adminRewardsPost } from "@/app/api/admin/rewards/route";
 import { POST as cashierStampPost } from "@/app/api/cashier/stamp/route";
 import { DELETE as customerRedeemDelete } from "@/app/api/customer/redemptions/route";
@@ -30,6 +30,10 @@ describe("Phase 8: API Authorization Matrix, IDOR, Catalog Limit, Cron, Health &
 
   beforeAll(async () => {
     ctx = await createTestDb({ includeDemo: true });
+    await ctx.db
+      .update(settings)
+      .set({ welcomeStampEnabled: true, minBillAmountPaise: 0, minBillAmount: "0" })
+      .where(eq(settings.businessId, ctx.businessId));
     const [cashier] = await ctx.db.select().from(usersCashier).limit(1);
     const [adm] = await ctx.db.select().from(usersAdmin).limit(1);
     cashierId = cashier!.id;

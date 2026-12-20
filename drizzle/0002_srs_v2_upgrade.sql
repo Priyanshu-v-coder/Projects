@@ -52,6 +52,7 @@ ALTER TABLE settings
 ALTER TABLE settings
   ALTER COLUMN welcome_stamp_enabled SET DEFAULT false;
 
+ALTER TABLE settings DROP CONSTRAINT IF EXISTS settings_reward_pick_count_check;
 ALTER TABLE settings DROP CONSTRAINT IF EXISTS chk_pick_count;
 ALTER TABLE settings
   ADD CONSTRAINT chk_pick_count CHECK (reward_pick_count BETWEEN 1 AND 10);
@@ -85,6 +86,7 @@ ALTER TABLE card_cycles
   ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS carried_forward_from_cycle_id UUID REFERENCES card_cycles(id) ON DELETE SET NULL;
 
+ALTER TABLE card_cycles DROP CONSTRAINT IF EXISTS card_cycles_status_check;
 ALTER TABLE card_cycles DROP CONSTRAINT IF EXISTS chk_cycle_status;
 ALTER TABLE card_cycles
   ADD CONSTRAINT chk_cycle_status CHECK (status IN ('active', 'complete', 'redeemed', 'expired', 'archived'));
@@ -103,6 +105,7 @@ UPDATE stamp_events
 SET bill_amount_paise = ROUND(bill_amount * 100)::integer
 WHERE bill_amount IS NOT NULL AND bill_amount_paise IS NULL;
 
+ALTER TABLE stamp_events DROP CONSTRAINT IF EXISTS stamp_events_type_check;
 ALTER TABLE stamp_events DROP CONSTRAINT IF EXISTS chk_event_type;
 ALTER TABLE stamp_events
   ADD CONSTRAINT chk_event_type CHECK (

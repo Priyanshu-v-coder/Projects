@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { createRoleSession, ROLE_COOKIE_NAMES } from "@/server/auth/session";
 import { registerCustomer } from "@/server/services/customer-service";
 import { adjustStamps, createPendingRedemption, issueStamp } from "@/server/services/loyalty-engine";
-import { rewardItems, usersAdmin, usersCashier } from "@/server/db/schema";
+import { rewardItems, settings, usersAdmin, usersCashier } from "@/server/db/schema";
 import { POST as custRegisterPost } from "@/app/api/customer/register/route";
 import { POST as custLoginPost } from "@/app/api/customer/login/route";
 import { GET as custCardGet } from "@/app/api/customer/card/route";
@@ -51,6 +51,15 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
 
   beforeAll(async () => {
     ctx = await createTestDb({ includeDemo: true });
+    await ctx.db
+      .update(settings)
+      .set({
+        welcomeStampEnabled: true,
+        minBillAmountPaise: 0,
+        minBillAmount: "0",
+        cashierUndoWindowMinutes: 10,
+      })
+      .where(eq(settings.businessId, ctx.businessId));
     const [cashier] = await ctx.db.select().from(usersCashier).limit(1);
     const [adm] = await ctx.db.select().from(usersAdmin).limit(1);
     cashierId = cashier!.id;
@@ -106,6 +115,7 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
         actorType: "cashier",
         actorId: cashierId,
         idempotencyKey: "matrix-real-void-cashier",
+        billAmount: "450",
       },
       ctx.db
     );

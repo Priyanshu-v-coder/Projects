@@ -40,6 +40,16 @@ describe("Verification Items 4, 5, 6, 7, 8 & 10", () => {
 
   beforeAll(async () => {
     ctx = await createTestDb({ includeDemo: true });
+    await ctx.db
+      .update(settings)
+      .set({
+        welcomeStampEnabled: true,
+        minBillAmountPaise: 0,
+        minBillAmount: "0",
+        cashierUndoWindowMinutes: 10,
+        newCardMode: "automatic_on_next_visit",
+      })
+      .where(eq(settings.businessId, ctx.businessId));
     const [cashier] = await ctx.db.select().from(usersCashier).limit(1);
     const [adm] = await ctx.db.select().from(usersAdmin).limit(1);
     cashierId = cashier!.id;
@@ -188,11 +198,11 @@ describe("Verification Items 4, 5, 6, 7, 8 & 10", () => {
       ctx.db
     );
     const s1 = await issueStamp(
-      { businessId: ctx.businessId, customerId: fraud1.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "fr-1" },
+      { businessId: ctx.businessId, customerId: fraud1.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "fr-1", billAmount: "450" },
       ctx.db
     );
     const s2 = await issueStamp(
-      { businessId: ctx.businessId, customerId: fraud2.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "fr-2" },
+      { businessId: ctx.businessId, customerId: fraud2.customer.id, actorType: "cashier", actorId: cashierId, idempotencyKey: "fr-2", billAmount: "450" },
       ctx.db
     );
     const bulkRes = await adminCustPost(

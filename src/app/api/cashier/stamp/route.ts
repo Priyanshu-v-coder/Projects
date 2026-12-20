@@ -29,6 +29,7 @@ export async function POST(req: Request) {
       actorId: session.userId,
       idempotencyKey: parsed.data.idempotencyKey,
       billAmount: parsed.data.billAmount,
+      billReference: parsed.data.billReference,
       tableId: parsed.data.tableId,
       ipHash,
     });

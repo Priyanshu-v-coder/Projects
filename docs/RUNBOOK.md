@@ -5,6 +5,17 @@
 2. Deploy Next.js app to Vercel (with `vercel.json` cron configured for `/api/cron/daily`).
 3. Verify `GET /api/health` returns `{"status":"ok"}`.
 
+### Post-Upgrade Minimum Bill Adjustment (`min_bill_amount_paise = 0` → `₹400`)
+When upgrading from v2 baseline databases where `settings.min_bill_amount` was `0`, migration `0002_srs_v2_upgrade.sql` preserves the existing value as `min_bill_amount_paise = 0` (no silent behavior change for live stores). To enable the SRS default ₹400 minimum qualifying bill on an upgraded database, run:
+```sql
+UPDATE settings
+SET min_bill_amount_paise = 40000,
+    min_bill_amount = 400.00,
+    updated_at = now()
+WHERE min_bill_amount_paise = 0;
+```
+Or update it directly in **Owner Console → Loyalty Rules**. Fresh installs seeded by `npm run db:seed` start with `min_bill_amount_paise = 40000` (₹400) and `welcome_stamp_enabled = false`.
+
 ## 2. Database Backup & Restore
 - **Managed PITR (Neon/Supabase):** Enable Point-in-Time Recovery (7–30 days) in provider settings.
 - **Manual Backup:** `pg_dump "$DATABASE_URL" -Fc -f tealogy_$(date +%F).dump`

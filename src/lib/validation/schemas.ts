@@ -30,7 +30,7 @@ export const createRedemptionSchema = z.object({
   rewardItemIds: z
     .array(z.string().uuid())
     .min(1, "Select reward items")
-    .max(5),
+    .max(10),
 });
 
 export const cashierLoginSchema = z.object({
@@ -41,7 +41,8 @@ export const cashierLoginSchema = z.object({
 export const cashierStampSchema = z.object({
   customerId: z.string().uuid(),
   idempotencyKey: z.string().trim().min(8).max(128),
-  billAmount: z.number().nonnegative().max(1_000_000).optional(),
+  billAmount: z.union([z.number(), z.string()]).optional(),
+  billReference: z.string().trim().max(64).optional(),
   tableId: z.string().uuid().optional(),
 });
 
@@ -84,7 +85,7 @@ export const adminSettingsSchema = z.object({
   defaultCountry: z.string().trim().length(2),
   currency: z.string().trim().min(3).max(5),
   stampsRequired: z.number().int().min(6).max(20),
-  rewardPickCount: z.number().int().min(1).max(5),
+  rewardPickCount: z.number().int().min(1).max(10),
   expiryMonths: z.number().int().min(1).max(24),
   claimWindowDays: z.number().int().min(1).max(365),
   welcomeStampEnabled: z.boolean(),
