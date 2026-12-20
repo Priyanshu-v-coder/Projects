@@ -16,7 +16,7 @@ export async function runSqlMigrations(executor: {
   const drizzleDir = path.join(process.cwd(), "drizzle");
   const files = fs
     .readdirSync(drizzleDir)
-    .filter((f) => f.endsWith(".sql"))
+    .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
     .sort();
 
   const appliedRes = await executor.query("SELECT filename FROM _schema_migrations");

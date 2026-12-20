@@ -20,7 +20,7 @@ export async function createTestDb(options?: { includeDemo?: boolean }): Promise
   const drizzleDir = path.join(process.cwd(), "drizzle");
   const migrationFiles = fs
     .readdirSync(drizzleDir)
-    .filter((f) => f.endsWith(".sql"))
+    .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
     .sort();
 
   if (testPgUrl) {

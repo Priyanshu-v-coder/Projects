@@ -61,6 +61,12 @@ TABLES=(
   login_attempts
   audit_log
   rate_limits
+  content_entries
+  message_catalog
+  site_sections
+  media_assets
+  feature_flags
+  content_revisions
 )
 
 echo "3. Comparing row counts across all ${#TABLES[@]} tables..."

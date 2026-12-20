@@ -68,7 +68,7 @@ export async function ensureDbReady(): Promise<AppDatabase> {
         const drizzleDir = path.join(process.cwd(), "drizzle");
         const files = fs
           .readdirSync(drizzleDir)
-          .filter((f) => f.endsWith(".sql"))
+          .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
           .sort();
         for (const f of files) {
           let sqlText = fs.readFileSync(path.join(drizzleDir, f), "utf8");
