@@ -124,6 +124,7 @@ async function persistRejectedStampAttempt(
         previousBalance: params.previousBalance ?? null,
         newBalance: params.previousBalance ?? null,
         rejected: true,
+        dailyLimitEnforced: false,
         rejectReason: params.rejectReason,
         reason: params.rejectReason,
         idempotencyKey: `rej-${crypto.randomUUID()}`,
@@ -443,8 +444,8 @@ export async function issueStamp(
         }
       }
 
-      // 6. Daily limit check (non-voided, non-rejected earn events on localDate)
-      if (cfg.dailyLimitEnabled) {
+      // 6. Daily limit check (cashier purchase stamps only; Owner manual stamps do not consume daily limit)
+      if (params.actorType === "cashier" && cfg.dailyLimitEnabled) {
         const todayEarns = await tx
           .select({ id: stampEvents.id })
           .from(stampEvents)
@@ -452,8 +453,10 @@ export async function issueStamp(
             and(
               eq(stampEvents.customerId, cust.id),
               eq(stampEvents.type, "earn"),
+              eq(stampEvents.actorType, "cashier"),
               eq(stampEvents.voided, false),
               eq(stampEvents.rejected, false),
+              eq(stampEvents.dailyLimitEnforced, true),
               eq(stampEvents.localDate, localDate)
             )
           );
@@ -590,6 +593,8 @@ export async function issueStamp(
           previousBalance,
           newBalance: nextCount,
           rejected: false,
+          dailyLimitEnforced:
+            params.actorType === "cashier" && cfg.dailyLimitEnabled,
           reason:
             params.actorType === "admin"
               ? "Manual owner stamp"

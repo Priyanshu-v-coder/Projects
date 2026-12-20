@@ -265,6 +265,7 @@ export const stampEvents = pgTable(
     newBalance: integer("new_balance"),
     rejected: boolean("rejected").notNull().default(false),
     rejectReason: text("reject_reason"),
+    dailyLimitEnforced: boolean("daily_limit_enforced").notNull().default(true),
     actorNameSnapshot: text("actor_name_snapshot"),
     reason: text("reason"),
     idempotencyKey: text("idempotency_key").notNull().unique(),
@@ -284,7 +285,9 @@ export const stampEvents = pgTable(
     ),
     uniqueIndex("uniq_one_earn_per_customer_local_date")
       .on(t.customerId, t.localDate)
-      .where(sql`${t.type} = 'earn' AND ${t.voided} = false AND ${t.rejected} = false`),
+      .where(
+        sql`${t.type} = 'earn' AND ${t.actorType} = 'cashier' AND ${t.voided} = false AND ${t.rejected} = false AND ${t.dailyLimitEnforced} = true`
+      ),
     uniqueIndex("uniq_bill_reference_per_business_day")
       .on(t.businessId, t.localDate, t.billReference)
       .where(sql`${t.billReference} IS NOT NULL AND ${t.rejected} = false AND ${t.voided} = false`),
