@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import JsBarcode from "jsbarcode";
-import QRCode from "qrcode";
 import { Maximize2, X } from "lucide-react";
 
 interface MemberCodeDisplayProps {
@@ -28,65 +26,75 @@ export function MemberCodeDisplay({
   const [modalQr, setModalQr] = useState<string>("");
   const [enlarged, setEnlarged] = useState(false);
 
-  // Render Code 128 via JsBarcode
+  // Lazy-load JsBarcode only when codeType === "code128"
   useEffect(() => {
-    if (codeType !== "code128") return;
-    if (inlineSvgRef.current && value) {
-      try {
-        JsBarcode(inlineSvgRef.current, value, {
-          format: "CODE128",
-          displayValue: false,
-          background: "#ffffff",
-          lineColor: "#111111",
-          width: compact ? 2 : 2.5,
-          height: compact ? 42 : 76,
-          margin: 8,
-        });
-      } catch {
-        // Ignore invalid transient value
+    if (codeType !== "code128" || !value) return;
+    let cancelled = false;
+    void import("jsbarcode").then((mod) => {
+      if (cancelled) return;
+      const JsBarcode = mod.default;
+      if (inlineSvgRef.current) {
+        try {
+          JsBarcode(inlineSvgRef.current, value, {
+            format: "CODE128",
+            displayValue: false,
+            background: "#ffffff",
+            lineColor: "#111111",
+            width: compact ? 2 : 2.5,
+            height: compact ? 42 : 76,
+            margin: 8,
+          });
+        } catch {
+          // Ignore invalid transient value
+        }
       }
-    }
-    if (enlarged && modalSvgRef.current && value) {
-      try {
-        JsBarcode(modalSvgRef.current, value, {
-          format: "CODE128",
-          displayValue: false,
-          background: "#ffffff",
-          lineColor: "#111111",
-          width: 3,
-          height: 112,
-          margin: 14,
-        });
-      } catch {
-        // Ignore
+      if (enlarged && modalSvgRef.current) {
+        try {
+          JsBarcode(modalSvgRef.current, value, {
+            format: "CODE128",
+            displayValue: false,
+            background: "#ffffff",
+            lineColor: "#111111",
+            width: 3,
+            height: 112,
+            margin: 14,
+          });
+        } catch {
+          // Ignore
+        }
       }
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [value, codeType, compact, enlarged]);
 
-  // Render QR via qrcode SVG
+  // Lazy-load qrcode only when codeType === "qr"
   useEffect(() => {
     if (codeType !== "qr" || !value) return;
     let active = true;
-    void QRCode.toString(value, {
-      type: "svg",
-      errorCorrectionLevel: "M",
-      margin: 2,
-      width: compact ? 92 : 160,
-      color: { dark: "#111111", light: "#ffffff" },
-    }).then((svg) => {
-      if (active) setInlineQr(svg);
-    });
-    if (enlarged) {
+    void import("qrcode").then((QRCode) => {
       void QRCode.toString(value, {
         type: "svg",
         errorCorrectionLevel: "M",
         margin: 2,
-        width: 240,
+        width: compact ? 92 : 160,
         color: { dark: "#111111", light: "#ffffff" },
       }).then((svg) => {
-        if (active) setModalQr(svg);
+        if (active) setInlineQr(svg);
       });
-    }
+      if (enlarged) {
+        void QRCode.toString(value, {
+          type: "svg",
+          errorCorrectionLevel: "M",
+          margin: 2,
+          width: 240,
+          color: { dark: "#111111", light: "#ffffff" },
+        }).then((svg) => {
+          if (active) setModalQr(svg);
+        });
+      }
+    });
     return () => {
       active = false;
     };

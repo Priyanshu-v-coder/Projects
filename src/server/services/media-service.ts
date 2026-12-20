@@ -122,10 +122,64 @@ export function detectImageMagicBytes(buf: Buffer): DetectedImageType | null {
     buf.subarray(0, 4).toString("ascii") === "RIFF" &&
     buf.subarray(8, 12).toString("ascii") === "WEBP"
   ) {
-    return { mimeType: "image/webp", ext: "webp", width: null, height: null };
+    const dims = parseWebpDimensions(buf);
+    return { mimeType: "image/webp", ext: "webp", ...dims };
   }
 
   return null;
+}
+
+const STRIPPED_WEBP_CHUNKS = new Set(["EXIF", "XMP ", "ICCP"]);
+
+function parseWebpDimensions(buf: Buffer): { width: number | null; height: number | null } {
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const fourCc = buf.subarray(offset, offset + 4).toString("ascii");
+    const size = buf.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    if (fourCc === "VP8X" && size >= 10 && dataStart + 10 <= buf.length) {
+      const w = 1 + (buf[dataStart + 4]! | (buf[dataStart + 5]! << 8) | (buf[dataStart + 6]! << 16));
+      const h = 1 + (buf[dataStart + 7]! | (buf[dataStart + 8]! << 8) | (buf[dataStart + 9]! << 16));
+      return { width: w, height: h };
+    }
+    if (fourCc === "VP8L" && size >= 5 && dataStart + 5 <= buf.length && buf[dataStart] === 0x2f) {
+      const bits = buf.readUInt32LE(dataStart + 1);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    offset = dataStart + size + (size % 2);
+  }
+  return { width: null, height: null };
+}
+
+/**
+ * Strips EXIF, XMP, and ICCP metadata chunks from WebP RIFF buffers.
+ */
+export function stripWebpMetadata(buf: Buffer): Buffer {
+  if (
+    buf.length < 16 ||
+    buf.subarray(0, 4).toString("ascii") !== "RIFF" ||
+    buf.subarray(8, 12).toString("ascii") !== "WEBP"
+  ) {
+    return buf;
+  }
+  const chunks: Buffer[] = [buf.subarray(8, 12)];
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const fourCc = buf.subarray(offset, offset + 4).toString("ascii");
+    const size = buf.readUInt32LE(offset + 4);
+    const paddedSize = size + (size % 2);
+    const end = offset + 8 + paddedSize;
+    if (end > buf.length) break;
+    if (!STRIPPED_WEBP_CHUNKS.has(fourCc)) {
+      chunks.push(buf.subarray(offset, end));
+    }
+    offset = end;
+  }
+  const body = Buffer.concat(chunks);
+  const header = Buffer.alloc(8);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(body.length, 4);
+  return Buffer.concat([header, body]);
 }
 
 export async function uploadMediaAsset(
@@ -173,12 +227,14 @@ export async function uploadMediaAsset(
     );
   }
 
-  // Strip EXIF / text / comment metadata chunks before storing
+  // Strip EXIF / XMP / text / comment metadata chunks before storing
   let cleanBytes = params.bytes;
   if (detected.mimeType === "image/png") {
     cleanBytes = stripPngMetadata(params.bytes);
   } else if (detected.mimeType === "image/jpeg") {
     cleanBytes = stripJpegMetadata(params.bytes);
+  } else if (detected.mimeType === "image/webp") {
+    cleanBytes = stripWebpMetadata(params.bytes);
   }
 
   const storageKey = `${crypto.randomUUID()}.${detected.ext}`;

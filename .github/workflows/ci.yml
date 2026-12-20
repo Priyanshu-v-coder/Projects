@@ -102,3 +102,11 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+
+      - name: Upload Phase 4 customer card screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase4-customer-card-screens
+          path: test-results/screens/
+          if-no-files-found: warn

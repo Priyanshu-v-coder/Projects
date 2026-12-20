@@ -24,9 +24,14 @@ import {
 import {
   deleteMediaAsset,
   detectImageMagicBytes,
+  stripJpegMetadata,
   stripPngMetadata,
+  stripWebpMetadata,
   uploadMediaAsset,
 } from "@/server/services/media-service";
+import { GET as previewRouteGet } from "@/app/api/admin/content/preview/route";
+import { createRoleSession, ROLE_COOKIE_NAMES } from "@/server/auth/session";
+import { registerCustomer } from "@/server/services/customer-service";
 import { contentRevisions, mediaAssets, usersAdmin } from "@/server/db/schema";
 import { createTestDb, type TestDbContext } from "../helpers/test-db";
 
@@ -271,5 +276,140 @@ describe("Phase 3: Content Engine, Security Validators, Media Magic Bytes & CI S
     for (const [code, msgKey] of Object.entries(ERROR_CODE_MESSAGE_KEYS)) {
       expect(CONTENT_REGISTRY_MAP.has(msgKey), `Missing key ${msgKey} for ${code}`).toBe(true);
     }
+  });
+
+  it("strips JPEG EXIF GPS data, WebP EXIF/XMP chunks, and rejects decompression-bomb-style image headers", async () => {
+    // Minimal JPEG with APP1 EXIF GPS segment
+    const gpsPayload = Buffer.from("Exif\0\0GPSLatitude:12.9716N");
+    const app1Len = Buffer.alloc(2);
+    app1Len.writeUInt16BE(gpsPayload.length + 2, 0);
+    const dirtyJpeg = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe1]),
+      app1Len,
+      gpsPayload,
+      Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xff, 0xd9]),
+    ]);
+    const cleanJpeg = stripJpegMetadata(dirtyJpeg);
+    expect(cleanJpeg.includes(Buffer.from("GPSLatitude"))).toBe(false);
+    expect(cleanJpeg.length).toBeLessThan(dirtyJpeg.length);
+
+    // Minimal WebP with VP8X + EXIF + XMP chunks
+    const vp8xData = Buffer.alloc(10);
+    vp8xData.writeUIntLE(99, 4, 3); // width = 100
+    vp8xData.writeUIntLE(99, 7, 3); // height = 100
+    const exifData = Buffer.from("EXIF_GPS_SECRET");
+    const xmpData = Buffer.from("<x:xmpmeta>SECRET</x:xmpmeta>");
+    const makeWebpChunk = (id: string, data: Buffer) => {
+      const hdr = Buffer.alloc(8);
+      hdr.write(id, 0, "ascii");
+      hdr.writeUInt32LE(data.length, 4);
+      const pad = data.length % 2 === 1 ? Buffer.from([0]) : Buffer.alloc(0);
+      return Buffer.concat([hdr, data, pad]);
+    };
+    const webpBody = Buffer.concat([
+      Buffer.from("WEBP", "ascii"),
+      makeWebpChunk("VP8X", vp8xData),
+      makeWebpChunk("EXIF", exifData),
+      makeWebpChunk("XMP ", xmpData),
+    ]);
+    const riffHdr = Buffer.alloc(8);
+    riffHdr.write("RIFF", 0, "ascii");
+    riffHdr.writeUInt32LE(webpBody.length, 4);
+    const dirtyWebp = Buffer.concat([riffHdr, webpBody]);
+
+    const cleanWebp = stripWebpMetadata(dirtyWebp);
+    expect(cleanWebp.includes(Buffer.from("EXIF_GPS_SECRET"))).toBe(false);
+    expect(cleanWebp.includes(Buffer.from("xmpmeta"))).toBe(false);
+    expect(detectImageMagicBytes(cleanWebp)?.width).toBe(100);
+
+    // Decompression-bomb-style WebP (10000x10000 > 4096 cap) rejected
+    const bombVp8x = Buffer.alloc(10);
+    bombVp8x.writeUIntLE(9999, 4, 3);
+    bombVp8x.writeUIntLE(9999, 7, 3);
+    const bombBody = Buffer.concat([Buffer.from("WEBP", "ascii"), makeWebpChunk("VP8X", bombVp8x)]);
+    const bombRiff = Buffer.alloc(8);
+    bombRiff.write("RIFF", 0, "ascii");
+    bombRiff.writeUInt32LE(bombBody.length, 4);
+    const bombWebp = Buffer.concat([bombRiff, bombBody]);
+    await expect(
+      uploadMediaAsset(
+        { businessId: ctx.businessId, ownerId, bytes: bombWebp, altText: "Bomb" },
+        ctx.db
+      )
+    ).rejects.toMatchObject({ code: "IMAGE_DIMENSIONS_EXCEEDED" });
+  });
+
+  it("customer session and anonymous cannot read drafts via preview API (401), and owner preview never contaminates published cache", async () => {
+    const cust = await registerCustomer(
+      { name: "Draft Check Guest", phoneRaw: "9899001122", pin: "123456", acceptedTerms: true, ipHash: "dc-1" },
+      ctx.db
+    );
+    const custSess = await createRoleSession(
+      { businessId: ctx.businessId, role: "customer", userId: cust.customer.id, ipHash: "dc-1" },
+      ctx.db
+    );
+
+    const anonRes = await previewRouteGet(
+      new Request("http://localhost:3000/api/admin/content/preview")
+    );
+    expect(anonRes.status).toBe(401);
+
+    const custRes = await previewRouteGet(
+      new Request("http://localhost:3000/api/admin/content/preview", {
+        headers: {
+          cookie: `${ROLE_COOKIE_NAMES.customer}=${custSess.rawToken}`,
+        },
+      })
+    );
+    expect(custRes.status).toBe(401);
+
+    await saveDraftEntry(
+      { businessId: ctx.businessId, ownerId, key: "card.title", value: "UNPUBLISHED DRAFT TITLE" },
+      ctx.db
+    );
+    const ownerTok = mintPreviewToken({ businessId: ctx.businessId, ownerId, ttlSeconds: 120 });
+    const prevRes = await previewRouteGet(
+      new Request(`http://localhost:3000/api/admin/content/preview?token=${ownerTok}`)
+    );
+    expect(prevRes.status).toBe(200);
+    expect(prevRes.headers.get("Cache-Control")).toBe("no-store");
+    expect(prevRes.headers.get("X-Robots-Tag")).toContain("noindex");
+    const prevJson = (await prevRes.json()) as { draft: { entries: Record<string, string> } };
+    expect(prevJson.draft.entries["card.title"]).toBe("UNPUBLISHED DRAFT TITLE");
+
+    const pubAfterPreview = await getPublishedContentBundle(ctx.businessId, ctx.db);
+    expect(pubAfterPreview.entries["card.title"]).not.toBe("UNPUBLISHED DRAFT TITLE");
+  });
+
+  it("two concurrent publishes with the same expectedVersion result in exactly one success and one 409 VERSION_CONFLICT", async () => {
+    const revs = await ctx.db
+      .select({ version: contentRevisions.version })
+      .from(contentRevisions)
+      .where(eq(contentRevisions.businessId, ctx.businessId));
+    const currentVer = revs.reduce((m, r) => Math.max(m, r.version), 0);
+
+    await saveDraftEntry(
+      { businessId: ctx.businessId, ownerId, key: "action.menu", value: "Fresh Menu" },
+      ctx.db
+    );
+
+    const [r1, r2] = await Promise.allSettled([
+      publishContent(
+        { businessId: ctx.businessId, ownerId, expectedVersion: currentVer, summary: "Race A" },
+        ctx.db
+      ),
+      publishContent(
+        { businessId: ctx.businessId, ownerId, expectedVersion: currentVer, summary: "Race B" },
+        ctx.db
+      ),
+    ]);
+    const okCount = [r1, r2].filter((r) => r.status === "fulfilled").length;
+    const conflictCount = [r1, r2].filter(
+      (r) =>
+        r.status === "rejected" &&
+        (r.reason as { code?: string })?.code === "VERSION_CONFLICT"
+    ).length;
+    expect(okCount).toBe(1);
+    expect(conflictCount).toBe(1);
   });
 });
