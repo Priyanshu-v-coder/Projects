@@ -4,6 +4,7 @@ import { hashPassword } from "@/server/auth/password";
 import { getEnv } from "@/server/config/env";
 import { generateMemberCode, generateOpaqueToken, sha256Hex } from "@/lib/codes/crockford";
 import { getDb, closeDb, type AppDatabase } from "./index";
+import { seedContentDefaults } from "@/server/services/content-service";
 import {
   business,
   cardCycles,
@@ -74,6 +75,8 @@ export async function seedDatabase(db: AppDatabase, options?: { includeDemo?: bo
     .returning();
 
   if (!biz) throw new Error("Failed to insert business");
+
+  await seedContentDefaults(db, biz.id);
 
   await db.insert(settings).values({
     businessId: biz.id,

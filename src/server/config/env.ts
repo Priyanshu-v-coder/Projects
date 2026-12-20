@@ -101,6 +101,22 @@ function parseEnv() {
     if (upUrl && !upUrl.startsWith("https://")) {
       throw new Error("UPSTASH_REDIS_REST_URL must use https:// in production");
     }
+
+    // 7. Validate object storage config if any S3 variable is set (no silent half-config in prod)
+    const s3Endpoint = e.S3_ENDPOINT?.trim() || "";
+    const s3Bucket = e.S3_BUCKET?.trim() || "";
+    const s3Access = e.S3_ACCESS_KEY_ID?.trim() || "";
+    const s3Secret = e.S3_SECRET_ACCESS_KEY?.trim() || "";
+    const anyS3 = Boolean(s3Endpoint || s3Bucket || s3Access || s3Secret);
+    const allS3 = Boolean(s3Endpoint && s3Bucket && s3Access && s3Secret);
+    if (anyS3 && !allS3) {
+      throw new Error(
+        "Misconfigured S3 storage: S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY must all be set together"
+      );
+    }
+    if (s3Endpoint && !s3Endpoint.startsWith("https://")) {
+      throw new Error("S3_ENDPOINT must use https:// in production");
+    }
   }
 
   // Deterministic ephemeral dev/test keys only outside production

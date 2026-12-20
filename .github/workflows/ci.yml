@@ -52,10 +52,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Lint & Typecheck
+      - name: Lint, Typecheck & Hardcoded-String Guard
         run: |
           npm run lint
           npm run typecheck
+          npm run check:strings
 
       - name: Run migrations & full Vitest suite (real PostgreSQL 16 TCP)
         run: |

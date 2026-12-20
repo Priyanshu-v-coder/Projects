@@ -30,6 +30,10 @@ import { GET as adminSettingsGet, PATCH as adminSettingsPatch } from "@/app/api/
 import { GET as adminReportsGet } from "@/app/api/admin/reports/route";
 import { POST as adminTotpPost } from "@/app/api/admin/totp/route";
 import { POST as adminUploadPost } from "@/app/api/admin/upload/route";
+import { GET as adminContentGet, PUT as adminContentPut } from "@/app/api/admin/content/route";
+import { POST as adminContentPublishPost } from "@/app/api/admin/content/publish/route";
+import { GET as adminContentPreviewGet } from "@/app/api/admin/content/preview/route";
+import { GET as adminMediaGet } from "@/app/api/admin/media/route";
 import { GET as healthGet } from "@/app/api/health/route";
 import { POST as cronPost } from "@/app/api/cron/daily/route";
 import { createTestDb, type TestDbContext } from "../helpers/test-db";
@@ -308,6 +312,29 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
         expectedAllowed: ["admin"],
         invoke: (r) => adminUploadPost(makeReq("/api/admin/upload", "POST", r, makePngFormData())),
       },
+      { route: "GET /api/admin/content", expectedAllowed: ["admin"], invoke: (r) => adminContentGet(makeReq("/api/admin/content", "GET", r)) },
+      {
+        route: "PUT /api/admin/content (draft entry)",
+        expectedAllowed: ["admin"],
+        invoke: (r) =>
+          adminContentPut(
+            makeReq("/api/admin/content", "PUT", r, {
+              kind: "entry",
+              key: "action.menu",
+              value: "Menu",
+            })
+          ),
+      },
+      {
+        route: "POST /api/admin/content/publish (mint preview)",
+        expectedAllowed: ["admin"],
+        invoke: (r) =>
+          adminContentPublishPost(
+            makeReq("/api/admin/content/publish", "POST", r, { action: "mint_preview" })
+          ),
+      },
+      { route: "GET /api/admin/content/preview (no token)", expectedAllowed: ["admin"], invoke: (r) => adminContentPreviewGet(makeReq("/api/admin/content/preview", "GET", r)) },
+      { route: "GET /api/admin/media", expectedAllowed: ["admin"], invoke: (r) => adminMediaGet(makeReq("/api/admin/media", "GET", r)) },
 
       // System routes
       { route: "GET /api/health", expectedAllowed: ["anonymous", "customer", "cashier", "admin"], invoke: () => healthGet() },

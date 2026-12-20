@@ -102,4 +102,30 @@ describe("Verification Item 4: Production Boot Validation", () => {
     resetEnvCacheForTest();
     expect(() => getEnv()).toThrow(/https:\/\//);
   });
+
+  it("fails boot if S3 storage is partially configured or uses non-https endpoint in production", () => {
+    setValidProdEnv();
+    process.env.S3_ENDPOINT = "https://r2.example.com";
+    process.env.S3_BUCKET = "my-bucket";
+    process.env.S3_ACCESS_KEY_ID = "";
+    process.env.S3_SECRET_ACCESS_KEY = "";
+    resetEnvCacheForTest();
+    expect(() => getEnv()).toThrow(/S3 storage/i);
+
+    setValidProdEnv();
+    process.env.S3_ENDPOINT = "http://insecure-s3.local";
+    process.env.S3_BUCKET = "my-bucket";
+    process.env.S3_ACCESS_KEY_ID = "accesskey";
+    process.env.S3_SECRET_ACCESS_KEY = "secretkey";
+    resetEnvCacheForTest();
+    expect(() => getEnv()).toThrow(/S3_ENDPOINT must use https:\/\//i);
+
+    setValidProdEnv();
+    process.env.S3_ENDPOINT = "https://r2.example.com";
+    process.env.S3_BUCKET = "my-bucket";
+    process.env.S3_ACCESS_KEY_ID = "accesskey";
+    process.env.S3_SECRET_ACCESS_KEY = "secretkey";
+    resetEnvCacheForTest();
+    expect(getEnv().s3Bucket).toBe("my-bucket");
+  });
 });
