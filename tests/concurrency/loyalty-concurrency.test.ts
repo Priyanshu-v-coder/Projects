@@ -47,6 +47,21 @@ describe("Concurrency Suite (50 stamps, 20 redeems, parallel merge, parallel bul
   });
 
   it("50 simultaneous stamp requests for one customer result in exactly 1 stamp", async () => {
+    if (ctx.isRealPg && ctx.pool) {
+      // Prove the pool actually opens >= 10 distinct TCP PostgreSQL backend connections in parallel
+      const pidRes = await Promise.all(
+        Array.from({ length: 15 }, () =>
+          ctx.pool!.query<{ pid: number }>("SELECT pg_backend_pid() AS pid, pg_sleep(0.05)")
+        )
+      );
+      const distinctPids = new Set(pidRes.map((r) => r.rows[0]?.pid));
+      console.log(
+        `POOL_CHECK totalCount=${ctx.pool.totalCount} distinctBackendPids=${distinctPids.size}`
+      );
+      expect(ctx.pool.totalCount).toBeGreaterThanOrEqual(10);
+      expect(distinctPids.size).toBeGreaterThanOrEqual(10);
+    }
+
     const reg = await registerCustomer(
       {
         name: "Race Stamp User",
@@ -73,6 +88,9 @@ describe("Concurrency Suite (50 stamps, 20 redeems, parallel merge, parallel bul
         )
       )
     );
+    if (ctx.isRealPg && ctx.pool) {
+      console.log(`POST_50_STAMPS_POOL totalCount=${ctx.pool.totalCount}`);
+    }
 
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((r) => r.status === "rejected")).toHaveLength(49);

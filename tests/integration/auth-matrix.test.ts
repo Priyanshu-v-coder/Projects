@@ -349,6 +349,10 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
       for (const role of roles) {
         const res = await entry.invoke(role);
         row[role] = res.status;
+        if (res.status >= 500) {
+          const errText = await res.clone().text().catch(() => "");
+          console.error(`AUTH_MATRIX_500 route="${entry.route}" role=${role} body=${errText}`);
+        }
         if (entry.expectedAllowed.includes(role)) {
           expect(res.status, `${entry.route} as ${role}`).not.toBe(401);
           expect(res.status, `${entry.route} as ${role}`).not.toBe(403);

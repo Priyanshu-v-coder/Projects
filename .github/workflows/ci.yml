@@ -64,6 +64,10 @@ jobs:
           npm run typecheck
           npm run check:strings
 
+      - name: Print PostgreSQL 16 version
+        run: |
+          node -e 'const { Client } = require("pg"); (async () => { const c = new Client({ connectionString: process.env.DATABASE_URL }); await c.connect(); const r = await c.query("SELECT version()"); console.log(r.rows[0].version); await c.end(); })().catch(e => { console.error(e); process.exit(1); });'
+
       - name: Run migrations & full Vitest suite (real PostgreSQL 16 TCP)
         run: |
           npm run db:migrate

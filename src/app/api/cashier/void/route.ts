@@ -29,6 +29,11 @@ export async function POST(req: Request) {
     if (err instanceof LoyaltyError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
+    if (
+      !(err instanceof Error && "status" in err && typeof err.status === "number")
+    ) {
+      console.error("cashier.void unexpected error:", err);
+    }
     return authErrorResponse(err);
   }
 }
