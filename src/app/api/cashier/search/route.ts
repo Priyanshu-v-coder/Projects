@@ -43,6 +43,9 @@ export async function GET(req: Request) {
     const now = new Date();
     const localDate = getLocalDate(now, biz.timezone);
 
+    const formatPhone = (phoneE164: string) =>
+      cfg.maskMobileForCashier ? maskPhoneE164(phoneE164) : phoneE164;
+
     // 1. Check if query is a Redemption Code (RDM...)
     const normalizedCode = normalizeCrockfordInput(q);
     if (isValidRedeemCode(normalizedCode)) {
@@ -79,7 +82,7 @@ export async function GET(req: Request) {
           ? {
               id: cust.id,
               name: cust.name,
-              maskedPhone: maskPhoneE164(cust.phoneE164),
+              maskedPhone: formatPhone(cust.phoneE164),
               memberCode: cust.memberCode,
               status: cust.status,
             }
@@ -87,7 +90,7 @@ export async function GET(req: Request) {
       });
     }
 
-    // 2. Lookup customer by memberCode, E.164 phone, last 4 digits, or name
+    // 2. Enforce cashier_can_search_by_mobile on the SERVER
     let matchedCustomers: Array<typeof customers.$inferSelect> = [];
     if (isValidMemberCode(normalizedCode)) {
       matchedCustomers = await db
@@ -102,6 +105,15 @@ export async function GET(req: Request) {
         )
         .limit(1);
     } else {
+      if (!cfg.cashierCanSearchByMobile) {
+        return NextResponse.json(
+          {
+            error: "Mobile search is disabled. Please scan or enter the member code.",
+            code: "SEARCH_DISABLED",
+          },
+          { status: 403 }
+        );
+      }
       const e164 = normalizePhoneE164(q, biz.defaultCountry as "IN");
       if (e164) {
         matchedCustomers = await db
@@ -146,7 +158,7 @@ export async function GET(req: Request) {
         matches: matchedCustomers.map((c) => ({
           id: c.id,
           name: c.name,
-          maskedPhone: maskPhoneE164(c.phoneE164),
+          maskedPhone: formatPhone(c.phoneE164),
           memberCode: c.memberCode,
           status: c.status,
         })),
@@ -171,6 +183,20 @@ export async function GET(req: Request) {
       )
       .limit(1);
 
+    const [latestExpiredCycle] = !openCycle
+      ? await db
+          .select()
+          .from(cardCycles)
+          .where(
+            and(
+              eq(cardCycles.customerId, cust.id),
+              inArray(cardCycles.status, ["expired", "archived"])
+            )
+          )
+          .orderBy(desc(cardCycles.createdAt))
+          .limit(1)
+      : [];
+
     const todayEarns = await db
       .select({ id: stampEvents.id })
       .from(stampEvents)
@@ -179,19 +205,37 @@ export async function GET(req: Request) {
           eq(stampEvents.customerId, cust.id),
           eq(stampEvents.type, "earn"),
           eq(stampEvents.voided, false),
+          eq(stampEvents.rejected, false),
           eq(stampEvents.localDate, localDate)
         )
       );
 
     let blockReason: string | null = null;
-    if (cust.status === "blocked") {
-      blockReason = "Customer is blocked";
+    let blockCode: string | null = null;
+    const cardStatus: string = openCycle
+      ? openCycle.status
+      : latestExpiredCycle
+        ? latestExpiredCycle.status
+        : "none";
+
+    if (cust.status !== "active") {
+      blockReason = "Customer card is deactivated";
+      blockCode = "CUSTOMER_BLOCKED";
+    } else if (latestExpiredCycle && !openCycle) {
+      blockReason =
+        latestExpiredCycle.status === "archived"
+          ? "This card is archived and cannot collect stamps."
+          : "This card has expired and cannot collect stamps.";
+      blockCode = "CARD_EXPIRED";
     } else if (cfg.staffPhoneBlocklist.includes(cust.phoneE164)) {
       blockReason = "Staff blocklisted number";
+      blockCode = "STAFF_BLOCKLIST";
     } else if (openCycle?.status === "complete") {
-      blockReason = "Card is complete (12/12) — redeem first";
-    } else if (todayEarns.length >= cfg.maxStampsPerDay) {
+      blockReason = `Card is complete (${openCycle.stampsCount}/${openCycle.stampsRequired}) — redeem first`;
+      blockCode = "CARD_COMPLETE";
+    } else if (cfg.dailyLimitEnabled && todayEarns.length >= cfg.maxStampsPerDay) {
       blockReason = "Already stamped today";
+      blockCode = "DAILY_LIMIT_REACHED";
     } else if (cfg.minStampGapMinutes > 0) {
       const [lastEarn] = await db
         .select({ createdAt: stampEvents.createdAt })
@@ -200,7 +244,8 @@ export async function GET(req: Request) {
           and(
             eq(stampEvents.customerId, cust.id),
             eq(stampEvents.type, "earn"),
-            eq(stampEvents.voided, false)
+            eq(stampEvents.voided, false),
+            eq(stampEvents.rejected, false)
           )
         )
         .orderBy(desc(stampEvents.createdAt))
@@ -210,6 +255,7 @@ export async function GET(req: Request) {
         const gap = cfg.minStampGapMinutes * 60_000;
         if (diff < gap) {
           blockReason = `Cooldown: ${Math.ceil((gap - diff) / 60_000)}m remaining`;
+          blockCode = "COOLDOWN_ACTIVE";
         }
       }
     }
@@ -239,15 +285,23 @@ export async function GET(req: Request) {
       customer: {
         id: cust.id,
         name: cust.name,
-        maskedPhone: maskPhoneE164(cust.phoneE164),
+        maskedPhone: formatPhone(cust.phoneE164),
         memberCode: cust.memberCode,
         status: cust.status,
       },
       cycle: openCycle ?? null,
+      cardStatus,
       stampsRequired: cfg.stampsRequired,
       minBillAmount: Number(cfg.minBillAmount),
+      minBillAmountPaise: cfg.minBillAmountPaise,
+      currencySymbol: cfg.currencySymbol,
+      requireBillReference: cfg.requireBillReference,
+      cashierCanSearchByMobile: cfg.cashierCanSearchByMobile,
+      maskMobileForCashier: cfg.maskMobileForCashier,
+      cashierUndoWindowMinutes: cfg.cashierUndoWindowMinutes,
       eligible: blockReason === null,
       blockReason,
+      blockCode,
       pendingRedemption: pendingRedemption
         ? { ...pendingRedemption, items: pendingItems }
         : null,

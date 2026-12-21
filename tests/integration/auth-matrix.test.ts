@@ -44,6 +44,7 @@ type RoleName = "anonymous" | "customer" | "cashier" | "admin";
 describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Every Role + IDOR, Real Records)", () => {
   let ctx: TestDbContext;
   let custAId: string;
+  let custAMemberCode: string;
   let custBId: string;
   let custARedeemId: string;
   let custARedeemCode: string;
@@ -87,6 +88,7 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
       ctx.db
     );
     custAId = custA.customer.id;
+    custAMemberCode = custA.customer.memberCode;
     custBId = custB.customer.id;
 
     await adjustStamps(
@@ -225,7 +227,7 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
       { route: "POST /api/customer/new-card", expectedAllowed: ["customer"], invoke: (r) => custNewCardPost(makeReq("/api/customer/new-card", "POST", r, {})) },
 
       // Cashier protected routes (real records -> 200)
-      { route: "GET /api/cashier/search", expectedAllowed: ["cashier"], invoke: (r) => cashierSearchGet(makeReq("/api/cashier/search?q=9300010001", "GET", r)) },
+      { route: "GET /api/cashier/search (member code)", expectedAllowed: ["cashier"], invoke: (r) => cashierSearchGet(makeReq(`/api/cashier/search?q=${custAMemberCode}`, "GET", r)) },
       {
         route: "POST /api/cashier/stamp",
         expectedAllowed: ["cashier"],

@@ -2,16 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, CameraOff } from "lucide-react";
+import { t, type ContentBundle } from "@/lib/content/registry";
 
 interface BarcodeScannerProps {
   onDetected: (code: string) => void;
+  content?: ContentBundle | null;
 }
 
 interface NativeBarcodeDetector {
   detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>;
 }
 
-export function BarcodeScanner({ onDetected }: BarcodeScannerProps) {
+export function BarcodeScanner({ onDetected, content }: BarcodeScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [active, setActive] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export function BarcodeScanner({ onDetected }: BarcodeScannerProps) {
             audio: false,
           });
           if (cancelled || !videoRef.current) {
-            stream.getTracks().forEach((t) => t.stop());
+            stream.getTracks().forEach((tr) => tr.stop());
             return;
           }
           videoRef.current.srcObject = stream;
@@ -68,7 +70,7 @@ export function BarcodeScanner({ onDetected }: BarcodeScannerProps) {
           return;
         }
 
-        // Fallback to @zxing/browser
+        // Lazy fallback to @zxing/browser (needed on iPhone Safari)
         const { BrowserMultiFormatReader } = await import("@zxing/browser");
         if (cancelled || !videoRef.current) return;
         const reader = new BrowserMultiFormatReader();
@@ -83,13 +85,9 @@ export function BarcodeScanner({ onDetected }: BarcodeScannerProps) {
           }
         );
         zxingStop = () => controls.stop();
-      } catch (err) {
+      } catch {
         if (!cancelled) {
-          setErrMsg(
-            err instanceof Error
-              ? err.message
-              : "Camera access denied or unavailable. Use manual/USB barcode input."
-          );
+          setErrMsg(t(content, "cashier.camera_denied"));
           setActive(false);
         }
       }
@@ -102,17 +100,17 @@ export function BarcodeScanner({ onDetected }: BarcodeScannerProps) {
       if (rafId) cancelAnimationFrame(rafId);
       if (zxingStop) zxingStop();
       if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
+        stream.getTracks().forEach((tr) => tr.stop());
       }
     };
-  }, [active]);
+  }, [active, content]);
 
   return (
     <div>
       <button
         type="button"
         onClick={() => setActive((p) => !p)}
-        className={`flex h-12 w-full items-center justify-center gap-2 rounded-full text-sm font-bold transition ${
+        className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full text-sm font-bold transition ${
           active
             ? "bg-red-600 text-white hover:bg-red-700"
             : "bg-brand-brown text-brand-gold hover:bg-brand-brown-light"
@@ -121,12 +119,12 @@ export function BarcodeScanner({ onDetected }: BarcodeScannerProps) {
         {active ? (
           <>
             <CameraOff className="h-5 w-5" />
-            Stop Barcode Camera
+            {t(content, "cashier.scan_stop_btn")}
           </>
         ) : (
           <>
             <Camera className="h-5 w-5" />
-            Scan Barcode
+            {t(content, "cashier.scan_btn")}
           </>
         )}
       </button>

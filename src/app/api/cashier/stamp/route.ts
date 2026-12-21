@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   try {
     const { session } = await requireRoleAuth(req, "cashier");
     const ipHash = getClientIpHash(req);
-    const rl = await checkRateLimit(`rl:cashier:stamp:${session.userId}`, 60, 60);
+    const rl = await checkRateLimit(`rl:cashier:stamp:${session.userId}:${ipHash}`, 60, 60);
     if (!rl.allowed) {
       return NextResponse.json({ error: "Too many stamp requests" }, { status: 429 });
     }
