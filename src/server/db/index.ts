@@ -79,7 +79,7 @@ export async function ensureDbReady(): Promise<AppDatabase> {
         const { seedDatabase } = await import("./seed");
         await seedDatabase(db, {
           includeDemo: true,
-          adminPassword: "AdminPass!1234",
+          adminPassword: process.env.SEED_ADMIN_PASSWORD || undefined,
         });
         state.dbInstance = db;
         return db;

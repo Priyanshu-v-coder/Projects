@@ -37,7 +37,9 @@ export default function AdminSettingsPage() {
   const [isMaterialChange, setIsMaterialChange] = useState(true);
 
   // 2FA & Password
+  const [onboardingRequired, setOnboardingRequired] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [curPw, setCurPw] = useState("");
@@ -45,11 +47,17 @@ export default function AdminSettingsPage() {
 
   const load = useCallback(async () => {
     const res = await fetch("/api/admin/settings", { cache: "no-store" });
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) {
       router.replace("/admin/login");
       return;
     }
+    if (res.status === 403) {
+      setOnboardingRequired(true);
+      setLoaded(true);
+      return;
+    }
     if (res.ok) {
+      setOnboardingRequired(false);
       const json = (await res.json()) as {
         business: {
           name: string;
@@ -164,8 +172,9 @@ export default function AdminSettingsPage() {
       method: "POST",
       body: JSON.stringify({ action: "init_totp" }),
     });
-    const json = (await res.json()) as { qrDataUrl?: string };
+    const json = (await res.json()) as { qrDataUrl?: string; secret?: string };
     if (json.qrDataUrl) setQrDataUrl(json.qrDataUrl);
+    if (json.secret) setTotpSecret(json.secret);
   }
 
   async function confirmTotp(e: React.FormEvent) {
@@ -178,7 +187,9 @@ export default function AdminSettingsPage() {
     if (res.ok && json.recoveryCodes) {
       setRecoveryCodes(json.recoveryCodes);
       setQrDataUrl(null);
+      setTotpSecret(null);
       setMsg("2FA enabled! Save your recovery codes now.");
+      await load();
     } else {
       setMsg(json.error ?? "Invalid 2FA code");
     }
@@ -198,7 +209,8 @@ export default function AdminSettingsPage() {
     if (res.ok) {
       setCurPw("");
       setNewPw("");
-      setMsg("Admin password updated.");
+      setMsg("Owner password updated.");
+      await load();
     } else {
       setMsg(json.error ?? "Failed to update password");
     }
@@ -208,6 +220,107 @@ export default function AdminSettingsPage() {
     return (
       <AdminShell title="Settings">
         <div className="text-sm text-brand-muted">Loading settings...</div>
+      </AdminShell>
+    );
+  }
+
+  if (onboardingRequired) {
+    return (
+      <AdminShell
+        title="Security Setup Required"
+        subtitle="Change your initial password and enable Two-Factor Authentication before continuing"
+      >
+        {msg && (
+          <div className="mb-4 rounded-xl border border-brand-line bg-brand-sand px-4 py-2.5 text-xs font-semibold text-brand-brown">
+            {msg}
+          </div>
+        )}
+        <div className="grid gap-6 lg:grid-cols-2">
+          <form
+            onSubmit={changePassword}
+            className="space-y-3 rounded-3xl border border-brand-line bg-brand-cream p-6 text-xs"
+          >
+            <h2 className="font-serif text-lg font-bold text-brand-brown">
+              1. Change Owner Password
+            </h2>
+            <input
+              type="password"
+              required
+              value={curPw}
+              onChange={(e) => setCurPw(e.target.value)}
+              placeholder="Current password"
+              className="h-10 w-full rounded-xl border border-brand-line bg-white px-3"
+            />
+            <input
+              type="password"
+              required
+              minLength={12}
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              placeholder="New password (12+ chars)"
+              className="h-10 w-full rounded-xl border border-brand-line bg-white px-3"
+            />
+            <button
+              type="submit"
+              className="h-10 rounded-full bg-brand-brown px-5 font-bold text-brand-gold"
+            >
+              Update Password
+            </button>
+          </form>
+
+          <div className="space-y-3 rounded-3xl border border-brand-line bg-brand-cream p-6 text-xs">
+            <h2 className="flex items-center gap-1.5 font-serif text-lg font-bold text-brand-brown">
+              <Shield className="h-4 w-4" /> 2. Enable Two-Factor Authentication
+            </h2>
+            <button
+              type="button"
+              onClick={() => void initTotp()}
+              className="h-10 rounded-full bg-brand-brown px-4 font-bold text-brand-gold"
+            >
+              Generate / Reset 2FA QR
+            </button>
+            {qrDataUrl && (
+              <form onSubmit={confirmTotp} className="space-y-2 pt-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={qrDataUrl} alt="TOTP QR" className="h-40 w-40 rounded-xl border bg-white p-2" />
+                {totpSecret && (
+                  <div className="rounded-lg bg-white px-3 py-1.5 font-mono text-[11px] text-brand-brown">
+                    Key: <span data-testid="totp-secret">{totpSecret}</span>
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="Enter 6-digit code"
+                    className="h-10 rounded-xl border border-brand-line bg-white px-3"
+                  />
+                  <button
+                    type="submit"
+                    className="h-10 rounded-full bg-brand-caramel px-4 font-bold text-brand-brown"
+                  >
+                    Verify &amp; Enable
+                  </button>
+                </div>
+              </form>
+            )}
+            {recoveryCodes.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 font-mono">
+                <div className="mb-1 font-sans font-bold text-amber-900">
+                  Save these one-time recovery codes:
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {recoveryCodes.map((c) => (
+                    <span key={c}>{c}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </AdminShell>
     );
   }
@@ -398,6 +511,11 @@ export default function AdminSettingsPage() {
               <form onSubmit={confirmTotp} className="space-y-2 pt-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={qrDataUrl} alt="TOTP QR" className="h-40 w-40 rounded-xl border bg-white p-2" />
+                {totpSecret && (
+                  <div className="rounded-lg bg-white px-3 py-1.5 font-mono text-[11px] text-brand-brown">
+                    Key: <span data-testid="totp-secret">{totpSecret}</span>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <input
                     type="text"

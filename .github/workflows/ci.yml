@@ -46,7 +46,11 @@ jobs:
           echo "PASSWORD_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           echo "TOTP_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           echo "CRON_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-          echo "SEED_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          OWNER_PW="$(openssl rand -hex 16)"
+          echo "SEED_ADMIN_EMAIL=owner@example.com" >> "$GITHUB_ENV"
+          echo "SEED_ADMIN_PASSWORD=${OWNER_PW}" >> "$GITHUB_ENV"
+          echo "E2E_OWNER_EMAIL=owner@example.com" >> "$GITHUB_ENV"
+          echo "E2E_OWNER_PASSWORD=${OWNER_PW}" >> "$GITHUB_ENV"
 
       - name: Install dependencies (strict lockfile)
         run: npm ci
@@ -106,6 +110,14 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+
+      - name: Upload E2E test results (screenshots, traces, error context)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: test-results/
+          if-no-files-found: warn
 
       - name: Upload Phase 4 customer card screenshots
         if: always()
