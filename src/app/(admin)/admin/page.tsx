@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AdminShell } from "@/components/admin/AdminShell";
 
@@ -11,6 +12,13 @@ interface DashboardData {
     rewardsGiven: number;
     activeCards: number;
   };
+  setupChecklist?: Array<{
+    id: string;
+    label: string;
+    done: boolean;
+    rewardsPending: boolean;
+    brandPending: boolean;
+  }>;
   recentActivity: Array<{
     id: string;
     type: string;
@@ -52,6 +60,47 @@ export default function AdminDashboardPage() {
         <div className="text-sm text-brand-muted">Loading dashboard...</div>
       ) : (
         <div className="space-y-6">
+          {/* Setup Checklist (shown until sample rewards and brand details are replaced) */}
+          {data.setupChecklist?.some((item) => !item.done) && (
+            <section className="rounded-3xl border border-amber-300 bg-amber-50 p-5">
+              <h2 className="font-serif text-lg font-bold text-brand-brown">
+                Setup Checklist
+              </h2>
+              <ul className="mt-2 space-y-2 text-xs text-brand-text">
+                {data.setupChecklist
+                  .filter((item) => !item.done)
+                  .map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-white px-4 py-3"
+                    >
+                      <span className="font-semibold text-brand-brown">
+                        {item.label}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {item.rewardsPending && (
+                          <Link
+                            href="/admin/rewards"
+                            className="rounded-full bg-brand-caramel px-3 py-1 font-semibold text-brand-brown hover:bg-brand-gold"
+                          >
+                            Edit Rewards
+                          </Link>
+                        )}
+                        {item.brandPending && (
+                          <Link
+                            href="/admin/settings"
+                            className="rounded-full bg-brand-sand px-3 py-1 font-semibold text-brand-brown hover:bg-brand-gold"
+                          >
+                            Edit Brand Details
+                          </Link>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          )}
+
           {/* 4 Stat Tiles */}
           <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {[

@@ -131,9 +131,11 @@ export function MemberCodeDisplay({
         aria-label={`${tapZoomLabel} ${roleLabel}`}
         className="group flex w-full flex-col items-center rounded-2xl border border-brand-line bg-white px-3 py-2 text-center shadow-sm transition hover:border-brand-caramel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-caramel"
       >
-        <div className="mb-1 flex w-full items-center justify-between text-[11px] font-medium text-brand-muted">
-          <span className="truncate">{caption}</span>
-          <span className="inline-flex shrink-0 items-center gap-1 pl-1 text-brand-brown-light">
+        <div className="mb-1 flex w-full items-start justify-between gap-2 text-[11px] font-medium text-brand-muted">
+          <span className="min-w-0 flex-1 whitespace-normal text-left leading-tight">
+            {caption}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-brand-brown-light">
             <Maximize2 className="h-3 w-3" />
             {tapZoomLabel}
           </span>

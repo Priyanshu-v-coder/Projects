@@ -6,23 +6,24 @@ const SCREEN_DIR = path.join(process.cwd(), "test-results", "screens");
 
 const LONG_40_NAME = "Aarav Krishnan Subramanian Venkateshwar";
 const MAX_CONTENT_ENTRIES = {
-  "card.title": "Digital Stamp Reward Card X!",
-  "card.reward_unlocked": "Your Reward Is Unlocked Now!",
-  "card.greeting": "Hi, {firstName}!",
-  "card.valid_until": "Expires on {date} ({days}d left) — visit soon",
-  "card.starts_next_visit": "Starts automatically on your next valid visit!",
-  "card.code_caption": "Show this loyalty code to the cashier!",
-  "card.redeem_caption": "Redemption code · Show cashier to claim reward",
-  "card.awaiting_cashier": "Awaiting cashier ({count} items ok!)",
-  "card.choose_rewards_btn": "Choose your {count} free rewards now",
-  "expired.notice":
-    "Your loyalty card expired after 2 months. Tap below to request a brand new card and keep earning!",
-  "expired.new_card_btn": "Get Your Brand New Card!",
-  "action.rewards": "Rewards List",
-  "action.menu": "Cafe Menu Now",
-  "action.swiggy": "Order Swiggy!",
-  "action.review": "Google Review",
-  "action.terms": "Program Terms",
+  "card.title": "Digital Stamp Reward Card",
+  "card.reward_unlocked": "Your Reward Is Unlocked",
+  "card.greeting": "Hi, {firstName}",
+  "card.valid_until": "Valid until {date} ({days}d left)",
+  "card.starts_next_visit": "Starts on your next qualifying visit",
+  "card.code_caption": "Show this code to the cashier",
+  "card.redeem_caption": "Show this code at billing to claim",
+  "card.awaiting_cashier": "Ready to redeem ({count} items)",
+  "card.choose_rewards_btn": "Choose your {count} rewards",
+  "expired.notice": "Your card has expired. Tap below to get a new card.",
+  "expired.notice_auto":
+    "Your card has expired. A new card will start automatically on your next visit.",
+  "expired.new_card_btn": "Get New Card",
+  "action.rewards": "Rewards",
+  "action.menu": "Menu",
+  "action.swiggy": "Swiggy",
+  "action.review": "Review",
+  "action.terms": "Terms",
 };
 
 const REWARD_ITEMS = Array.from({ length: 10 }, (_, i) => ({
@@ -225,7 +226,7 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
 
           if (st === "complete-picker") {
             const chooseBtn = page.getByRole("button", {
-              name: /Choose your 3 free rewards/i,
+              name: /Choose your 3 rewards/i,
             });
             if (await chooseBtn.isVisible()) {
               await chooseBtn.click();
@@ -241,21 +242,94 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
             fullPage: false,
           });
 
-          // Assert zero page scroll on full-screen states
+          // Assert zero vertical & horizontal page scroll on full-screen states
           const isSheetOpen =
             st === "complete-picker" || st === "history-open" || st === "tc-reaccept";
           const scrollCheck = await page.evaluate(() => ({
             scrollHeight: document.scrollingElement?.scrollHeight ?? 0,
             innerHeight: window.innerHeight,
+            scrollWidth: document.scrollingElement?.scrollWidth ?? 0,
+            innerWidth: window.innerWidth,
           }));
-          const ok = isSheetOpen || scrollCheck.scrollHeight <= scrollCheck.innerHeight;
+          const vOk = isSheetOpen || scrollCheck.scrollHeight <= scrollCheck.innerHeight;
+          const hOk = isSheetOpen || scrollCheck.scrollWidth <= scrollCheck.innerWidth;
+          const ok = vOk && hOk;
           tableRows.push(
             `${st} | ${vp.name} | ${codeType} | ${scrollCheck.scrollHeight} | ${scrollCheck.innerHeight} | ${ok ? "PASS" : "FAIL"}`
           );
-          if (!ok) {
+          if (!vOk) {
             failures.push(
               `${st}-${vp.name}-${codeType}: scrollHeight=${scrollCheck.scrollHeight} > innerHeight=${scrollCheck.innerHeight}`
             );
+          }
+          if (!hOk) {
+            failures.push(
+              `${st}-${vp.name}-${codeType}: scrollWidth=${scrollCheck.scrollWidth} > innerWidth=${scrollCheck.innerWidth}`
+            );
+          }
+
+          // Bottom action bar bounding-box & touch-target check on full-screen states
+          if (!isSheetOpen) {
+            const navBtns = page.locator("nav button");
+            const btnCount = await navBtns.count();
+            const expectedCount = st === "actions-some-off" ? 3 : 5;
+            if (btnCount !== expectedCount) {
+              failures.push(
+                `${st}-${vp.name}-${codeType}: expected ${expectedCount} nav buttons, got ${btnCount}`
+              );
+            }
+            for (let i = 0; i < btnCount; i++) {
+              const box = await navBtns.nth(i).boundingBox();
+              if (!box) {
+                failures.push(`${st}-${vp.name}-${codeType}: nav button ${i} has no bounding box`);
+              } else if (
+                box.x < -0.5 ||
+                box.x + box.width > vp.width + 0.5 ||
+                box.width < 44 ||
+                box.height < 44
+              ) {
+                failures.push(
+                  `${st}-${vp.name}-${codeType}: nav button ${i} invalid box x=${box.x.toFixed(1)} w=${box.width.toFixed(1)} h=${box.height.toFixed(1)} vp=${vp.width}`
+                );
+              }
+            }
+          }
+
+          // Sticky footer Confirm button visible without scrolling picker sheet at 360x640
+          if (st === "complete-picker" && vp.name === "360x640") {
+            const confirmBtn = page.getByRole("button", { name: "Confirm Selection" });
+            const confirmBox = await confirmBtn.boundingBox();
+            if (!confirmBox || confirmBox.y + confirmBox.height > vp.height) {
+              failures.push(
+                `${st}-${vp.name}-${codeType}: Confirm Selection button not visible in 360x640 viewport (${JSON.stringify(confirmBox)})`
+              );
+            }
+          }
+
+          // Pending redemption: all 3 chosen item names visible in DOM
+          if (st === "pending-redemption") {
+            for (const itemName of [
+              "Signature Item 1",
+              "Signature Item 2",
+              "Signature Item 3",
+            ]) {
+              const visible = await page.getByText(itemName, { exact: true }).isVisible();
+              if (!visible) {
+                failures.push(
+                  `${st}-${vp.name}-${codeType}: chosen reward "${itemName}" not visible`
+                );
+              }
+            }
+          }
+
+          // Expired state (customer_requests mode): button visible, no "starts automatically" text
+          if (st === "expired") {
+            const bodyText = await page.locator("main").innerText();
+            if (/starts automatically/i.test(bodyText)) {
+              failures.push(
+                `${st}-${vp.name}-${codeType}: unexpected "starts automatically" copy in customer_requests mode`
+              );
+            }
           }
 
           if (st === "complete-picker" || st === "history-open") {

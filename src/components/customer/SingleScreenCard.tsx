@@ -128,6 +128,7 @@ export function SingleScreenCard({
   const isComplete = data.cycle?.status === "complete" || stamps >= required;
   const isDeactivated = data.customer.status !== "active";
   const isExpiredState = !isDeactivated && data.recentlyExpired && !data.cycle;
+  const isAutoNewCard = data.settings.newCardMode === "automatic_on_next_visit";
   const codeType = data.settings.customerCodeType ?? "code128";
   const flags = content?.flags ?? {};
 
@@ -288,8 +289,19 @@ export function SingleScreenCard({
     window.location.href = "/";
   }
 
+  const visibleBottomCount =
+    2 + (showMenuBtn ? 1 : 0) + (showSwiggyBtn ? 1 : 0) + (showReviewBtn ? 1 : 0);
+  const navGridClass =
+    visibleBottomCount === 5
+      ? "grid-cols-5"
+      : visibleBottomCount === 4
+        ? "grid-cols-4"
+        : visibleBottomCount === 3
+          ? "grid-cols-3"
+          : "grid-cols-2";
+
   return (
-    <main className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-between gap-2 bg-brand-bg px-3 py-2 text-brand-text">
+    <main className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-between gap-2 overflow-x-clip bg-brand-bg px-3 py-2 text-brand-text">
       {/* 1. Compact Header */}
       <header className="flex shrink-0 items-center justify-between gap-2">
         <div className="min-w-0">
@@ -358,15 +370,21 @@ export function SingleScreenCard({
           </div>
         ) : isExpiredState ? (
           <div className="my-3 space-y-2.5 rounded-xl border border-dashed border-brand-caramel/60 bg-[#4a3328] p-3 text-center text-xs text-brand-gold">
-            <p>{t(content, "expired.notice")}</p>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleGetNewCard()}
-              className="min-h-[44px] w-full rounded-full bg-brand-caramel px-4 text-xs font-bold text-brand-brown transition hover:bg-brand-gold disabled:opacity-50"
-            >
-              {t(content, "expired.new_card_btn")}
-            </button>
+            <p>
+              {isAutoNewCard
+                ? t(content, "expired.notice_auto")
+                : t(content, "expired.notice")}
+            </p>
+            {!isAutoNewCard && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleGetNewCard()}
+                className="min-h-[44px] w-full rounded-full bg-brand-caramel px-4 text-xs font-bold text-brand-brown transition hover:bg-brand-gold disabled:opacity-50"
+              >
+                {t(content, "expired.new_card_btn")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="my-2 grid grid-cols-4 place-items-center gap-1.5">
@@ -410,20 +428,37 @@ export function SingleScreenCard({
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
           {isComplete && !isDeactivated ? (
             data.pendingRedemption ? (
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="truncate font-semibold text-brand-gold">
-                  {t(content, "card.awaiting_cashier", {
-                    count: data.pendingRedemption.items.length,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleCancelPending()}
-                  className="shrink-0 rounded-full bg-[#4a3328] px-2.5 py-0.5 text-[11px] font-semibold text-brand-cream underline"
-                >
-                  {t(content, "card.cancel_btn")}
-                </button>
+              <div className="w-full space-y-1.5">
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="min-w-0 font-semibold leading-tight text-brand-gold">
+                    {t(content, "card.awaiting_cashier", {
+                      count: data.pendingRedemption.items.length,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleCancelPending()}
+                    className="shrink-0 rounded-full bg-[#4a3328] px-2.5 py-0.5 text-[11px] font-semibold text-brand-cream underline"
+                  >
+                    {t(content, "card.cancel_btn")}
+                  </button>
+                </div>
+                <div className="rounded-xl bg-[#4a3328] px-2.5 py-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-brand-gold/80">
+                    {t(content, "card.pending_items_label")}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {data.pendingRedemption.items.map((item) => (
+                      <span
+                        key={item.id}
+                        className="rounded-full bg-brand-brown px-2 py-0.5 text-[10px] font-medium leading-tight text-brand-cream whitespace-normal break-words"
+                      >
+                        {item.itemNameSnapshot}
+                      </span>
+                    ))}
+                  </div>
+                </div>
               </div>
             ) : (
               <button
@@ -487,28 +522,32 @@ export function SingleScreenCard({
         )}
       </section>
 
-      {/* 4. Bottom Action Row (reflows cleanly with flex when toggles hide items) */}
+      {/* 4. Bottom Action Row (5 equal columns when all visible; Terms is never hidden) */}
       <nav
         aria-label={t(content, "card.title")}
-        className="flex shrink-0 items-stretch gap-1.5"
+        className={`grid w-full shrink-0 gap-1 ${navGridClass}`}
       >
         <button
           type="button"
           onClick={() => setSheet("rewards")}
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+          className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-0.5 py-1 text-[10px] font-semibold leading-tight text-brand-brown hover:border-brand-caramel"
         >
-          <Gift className="h-4 w-4 text-brand-caramel" />
-          <span className="mt-0.5 truncate">{t(content, "action.rewards")}</span>
+          <Gift className="h-4 w-4 shrink-0 text-brand-caramel" />
+          <span className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5">
+            {t(content, "action.rewards")}
+          </span>
         </button>
 
         {showMenuBtn && (
           <button
             type="button"
             onClick={() => setSheet("menu")}
-            className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+            className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-0.5 py-1 text-[10px] font-semibold leading-tight text-brand-brown hover:border-brand-caramel"
           >
-            <BookOpen className="h-4 w-4 text-brand-caramel" />
-            <span className="mt-0.5 truncate">{t(content, "action.menu")}</span>
+            <BookOpen className="h-4 w-4 shrink-0 text-brand-caramel" />
+            <span className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5">
+              {t(content, "action.menu")}
+            </span>
           </button>
         )}
 
@@ -516,10 +555,12 @@ export function SingleScreenCard({
           <button
             type="button"
             onClick={() => setSheet("swiggy")}
-            className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+            className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-0.5 py-1 text-[10px] font-semibold leading-tight text-brand-brown hover:border-brand-caramel"
           >
-            <ShoppingBag className="h-4 w-4 text-brand-caramel" />
-            <span className="mt-0.5 truncate">{t(content, "action.swiggy")}</span>
+            <ShoppingBag className="h-4 w-4 shrink-0 text-brand-caramel" />
+            <span className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5">
+              {t(content, "action.swiggy")}
+            </span>
           </button>
         )}
 
@@ -527,20 +568,24 @@ export function SingleScreenCard({
           <button
             type="button"
             onClick={() => setSheet("review")}
-            className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+            className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-0.5 py-1 text-[10px] font-semibold leading-tight text-brand-brown hover:border-brand-caramel"
           >
-            <Star className="h-4 w-4 text-brand-caramel" />
-            <span className="mt-0.5 truncate">{t(content, "action.review")}</span>
+            <Star className="h-4 w-4 shrink-0 text-brand-caramel" />
+            <span className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5">
+              {t(content, "action.review")}
+            </span>
           </button>
         )}
 
         <button
           type="button"
           onClick={() => setSheet("terms")}
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-1 text-[10px] font-semibold text-brand-brown hover:border-brand-caramel"
+          className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-xl border border-brand-line bg-brand-cream px-0.5 py-1 text-[10px] font-semibold leading-tight text-brand-brown hover:border-brand-caramel"
         >
-          <FileText className="h-4 w-4 text-brand-caramel" />
-          <span className="mt-0.5 truncate">{t(content, "action.terms")}</span>
+          <FileText className="h-4 w-4 shrink-0 text-brand-caramel" />
+          <span className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5">
+            {t(content, "action.terms")}
+          </span>
         </button>
       </nav>
 
@@ -674,7 +719,7 @@ export function SingleScreenCard({
         )}
       </BottomSheet>
 
-      {/* Bottom Sheet: Choose 3 Rewards */}
+      {/* Bottom Sheet: Choose 3 Rewards (sticky footer with counter + Confirm button) */}
       <BottomSheet
         open={sheet === "pick"}
         onClose={() => setSheet(null)}
@@ -683,6 +728,33 @@ export function SingleScreenCard({
           pick: data.settings.rewardPickCount,
           selected: selectedIds.length,
         })}
+        footer={
+          <div className="space-y-2">
+            {actionMsg && (
+              <div className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
+                {actionMsg}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-brand-brown">
+                {t(content, "card.pick_selected_counter", {
+                  selected: selectedIds.length,
+                  pick: data.settings.rewardPickCount,
+                })}
+              </span>
+              <button
+                type="button"
+                disabled={busy || selectedIds.length !== data.settings.rewardPickCount}
+                onClick={() => void handleConfirmPick()}
+                className="min-h-[44px] flex-1 rounded-full bg-brand-caramel px-4 text-sm font-bold text-brand-brown disabled:opacity-45"
+              >
+                {busy
+                  ? t(content, "card.generating_code")
+                  : t(content, "card.confirm_selection")}
+              </button>
+            </div>
+          </div>
+        }
       >
         <div className="space-y-2">
           {data.rewardsCatalog.map((item) => {
@@ -720,23 +792,6 @@ export function SingleScreenCard({
             );
           })}
         </div>
-
-        {actionMsg && (
-          <div className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
-            {actionMsg}
-          </div>
-        )}
-
-        <button
-          type="button"
-          disabled={busy || selectedIds.length !== data.settings.rewardPickCount}
-          onClick={() => void handleConfirmPick()}
-          className="mt-4 min-h-[44px] w-full rounded-full bg-brand-caramel text-sm font-bold text-brand-brown disabled:opacity-45"
-        >
-          {busy
-            ? t(content, "card.generating_code")
-            : t(content, "card.confirm_selection")}
-        </button>
       </BottomSheet>
 
       {/* Bottom Sheet: Terms & Conditions */}

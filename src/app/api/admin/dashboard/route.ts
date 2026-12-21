@@ -6,6 +6,7 @@ import {
   cardCycles,
   customers,
   redemptions,
+  rewardItems,
   stampEvents,
 } from "@/server/db/schema";
 import { getDefaultBusinessAndSettings } from "@/server/services/customer-service";
@@ -97,6 +98,46 @@ export async function GET(req: Request) {
       .orderBy(cardCycles.expiresAt)
       .limit(15);
 
+    const activeRewards = await db
+      .select({ name: rewardItems.name })
+      .from(rewardItems)
+      .where(
+        and(
+          eq(rewardItems.businessId, session.businessId),
+          eq(rewardItems.isActive, true),
+          isNull(rewardItems.deletedAt)
+        )
+      );
+
+    const sampleRewardNames = new Set([
+      "Signature Adrak Chai",
+      "Kulhad Masala Tea",
+      "Classic Cold Coffee",
+      "Iced Peach Lemon Tea",
+      "Butter Bun Maska",
+      "Peri-Peri Fries",
+      "Cheese Garlic Toast",
+      "Chocolate Brownie Bite",
+      "Elaichi Cardamom Chai",
+      "Belgian Hot Chocolate",
+    ]);
+    const stillHasSampleRewards = activeRewards.some((r) =>
+      sampleRewardNames.has(r.name)
+    );
+    const stillHasDefaultBrand =
+      biz.tagline === "Digital Loyalty System" ||
+      biz.googleReviewUrl === "https://www.google.com/maps";
+
+    const setupChecklist = [
+      {
+        id: "replace-sample-rewards-and-brand",
+        label: "Replace sample rewards and brand details",
+        done: !stillHasSampleRewards && !stillHasDefaultBrand,
+        rewardsPending: stillHasSampleRewards,
+        brandPending: stillHasDefaultBrand,
+      },
+    ];
+
     return NextResponse.json({
       stats: {
         members: Number(membersRow?.cnt ?? 0),
@@ -104,6 +145,7 @@ export async function GET(req: Request) {
         rewardsGiven: Number(rewardsGivenRow?.cnt ?? 0),
         activeCards: Number(activeCardsRow?.cnt ?? 0),
       },
+      setupChecklist,
       recentActivity,
       expiringSoon,
     });
