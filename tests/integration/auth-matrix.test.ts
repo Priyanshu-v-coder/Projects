@@ -234,7 +234,8 @@ describe("Verification Item 3: Exhaustive Authorization Matrix (Every Route x Ev
         invoke: (r) =>
           cashierStampPost(
             makeReq("/api/cashier/stamp", "POST", r, {
-              customerId: custAId,
+              customerId: custBId,
+              billAmount: "450.00",
               idempotencyKey: `mx-${r}-${Date.now()}`,
             })
           ),

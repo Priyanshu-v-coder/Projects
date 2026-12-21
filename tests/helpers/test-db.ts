@@ -6,7 +6,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { Client, Pool } from "pg";
 import * as schema from "@/server/db/schema";
-import { setTestDbOverride, type AppDatabase } from "@/server/db";
+import { resetDbForTests, setTestDbOverride, type AppDatabase } from "@/server/db";
 import { seedDatabase } from "@/server/db/seed";
 
 export interface TestDbContext {
@@ -22,6 +22,14 @@ function buildDbUrlWithName(baseUrl: string, dbName: string): string {
   const parsed = new URL(baseUrl);
   parsed.pathname = `/${dbName}`;
   return parsed.toString();
+}
+
+function formatSafePgError(err: unknown): string {
+  if (!err || typeof err !== "object") return String(err);
+  const e = err as { code?: unknown; message?: unknown };
+  const code = typeof e.code === "string" ? ` (${e.code})` : "";
+  const msg = typeof e.message === "string" ? e.message : "Database error";
+  return `${msg}${code}`;
 }
 
 export async function createTestDb(options?: { includeDemo?: boolean }): Promise<TestDbContext> {
@@ -40,14 +48,27 @@ export async function createTestDb(options?: { includeDemo?: boolean }): Promise
     const isolatedUrl = buildDbUrlWithName(testPgUrl, dbName);
 
     const adminClient = new Client({ connectionString: adminUrl });
+    adminClient.on("error", (err) => {
+      if (process.env.LOG_LEVEL === "debug") {
+        console.debug("[test-db.admin_client.error]", formatSafePgError(err));
+      }
+    });
     await adminClient.connect();
     try {
       await adminClient.query(`CREATE DATABASE "${dbName}"`);
+    } catch (err) {
+      throw new Error(`Failed to create test DB ${dbName}: ${formatSafePgError(err)}`);
     } finally {
       await adminClient.end();
     }
 
     const pool = new Pool({ connectionString: isolatedUrl, max: 60 });
+    pool.on("error", (err) => {
+      if (process.env.LOG_LEVEL === "debug") {
+        console.debug("[test-db.pool.error]", formatSafePgError(err));
+      }
+    });
+
     for (const file of migrationFiles) {
       const sqlText = fs.readFileSync(path.join(drizzleDir, file), "utf8");
       await pool.query(sqlText);
@@ -65,12 +86,21 @@ export async function createTestDb(options?: { includeDemo?: boolean }): Promise
       pool,
       databaseName: dbName,
       cleanup: async () => {
-        setTestDbOverride(null);
-        await pool.end();
+        // End BOTH the shared app pool and the isolated test pool BEFORE DROP DATABASE.
+        await resetDbForTests();
+        await pool.end().catch(() => {});
+
         const dropClient = new Client({ connectionString: adminUrl });
+        dropClient.on("error", (err) => {
+          if (process.env.LOG_LEVEL === "debug") {
+            console.debug("[test-db.drop_client.error]", formatSafePgError(err));
+          }
+        });
         await dropClient.connect();
         try {
           await dropClient.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+        } catch (err) {
+          throw new Error(`Failed to drop test DB ${dbName}: ${formatSafePgError(err)}`);
         } finally {
           await dropClient.end();
         }
@@ -98,7 +128,7 @@ export async function createTestDb(options?: { includeDemo?: boolean }): Promise
     businessId,
     isRealPg: false,
     cleanup: async () => {
-      setTestDbOverride(null);
+      await resetDbForTests();
       await pglite.close();
     },
   };
