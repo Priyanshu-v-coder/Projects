@@ -94,16 +94,37 @@ describe("Phase 5: Cashier PWA Rules (CAS-01..15) & Concurrency", () => {
       ctx.db
     );
 
-    // Default: cashier_can_search_by_mobile = false
+    // Default: cashier_can_search_by_mobile = false -> identical 404 for mobile, malformed, and unknown codes
     const mobileBlocked = await cashierSearchGet(
       reqWithCookie(
         "http://localhost:3000/api/cashier/search?q=9810011223",
         cashierCookies[0]!
       )
     );
-    expect(mobileBlocked.status).toBe(403);
-    const blockedJson = (await mobileBlocked.json()) as { code?: string };
-    expect(blockedJson.code).toBe("SEARCH_DISABLED");
+    expect(mobileBlocked.status).toBe(404);
+    const blockedJson = (await mobileBlocked.json()) as { error?: string; code?: string };
+    expect(blockedJson.code).toBe("CODE_NOT_FOUND");
+
+    const malformedRes = await cashierSearchGet(
+      reqWithCookie(
+        "http://localhost:3000/api/cashier/search?q=BADCODE123",
+        cashierCookies[0]!
+      )
+    );
+    expect(malformedRes.status).toBe(404);
+    const malformedJson = (await malformedRes.json()) as { error?: string; code?: string };
+    expect(malformedJson).toEqual(blockedJson);
+
+    // Valid check-digit format but unknown code -> identical 404 body
+    const unknownValid = "000000000" + (customer.memberCode.slice(-1) === "0" ? "1" : "0");
+    const unknownRes = await cashierSearchGet(
+      reqWithCookie(
+        `http://localhost:3000/api/cashier/search?q=${unknownValid}`,
+        cashierCookies[0]!
+      )
+    );
+    expect(unknownRes.status).toBe(404);
+    expect(await unknownRes.json()).toEqual(blockedJson);
 
     // Member code lookup succeeds; phone unmasked by default; no pinHash exposed
     const codeOk = await cashierSearchGet(
@@ -254,7 +275,7 @@ describe("Phase 5: Cashier PWA Rules (CAS-01..15) & Concurrency", () => {
     const ok1Json = (await ok1.json()) as { cycle: { stampsCount: number } };
     expect(ok1Json.cycle.stampsCount).toBe(1);
 
-    // Idempotent retry with SAME key returns 200 without double stamping
+    // Idempotent retry with SAME key and SAME payload returns 200 without double stamping
     const retry = await cashierStampPost(
       reqWithCookie("http://localhost:3000/api/cashier/stamp", cashierCookies[0]!, {
         method: "POST",
@@ -269,6 +290,22 @@ describe("Phase 5: Cashier PWA Rules (CAS-01..15) & Concurrency", () => {
     expect(retry.status).toBe(200);
     const retryJson = (await retry.json()) as { cycle: { stampsCount: number } };
     expect(retryJson.cycle.stampsCount).toBe(1);
+
+    // Idempotent key reused with DIFFERENT payload -> 409 IDEMPOTENCY_KEY_REUSED
+    const retryMismatch = await cashierStampPost(
+      reqWithCookie("http://localhost:3000/api/cashier/stamp", cashierCookies[0]!, {
+        method: "POST",
+        body: JSON.stringify({
+          customerId: customer.id,
+          idempotencyKey: idem,
+          billAmount: "550.00",
+          billReference: "INV-1001",
+        }),
+      })
+    );
+    expect(retryMismatch.status).toBe(409);
+    const mismatchJson = (await retryMismatch.json()) as { code?: string };
+    expect(mismatchJson.code).toBe("IDEMPOTENCY_KEY_REUSED");
 
     // Second stamp same day blocked
     const dupDay = await cashierStampPost(
@@ -483,7 +520,7 @@ describe("Phase 5: Cashier PWA Rules (CAS-01..15) & Concurrency", () => {
     );
     expect(voidOk.status).toBe(200);
 
-    // Deactivate cashier -> session rejected immediately
+    // Deactivate cashier -> session rejected immediately with 401 everywhere
     await ctx.db
       .update(usersCashier)
       .set({ isActive: false })
@@ -491,7 +528,7 @@ describe("Phase 5: Cashier PWA Rules (CAS-01..15) & Concurrency", () => {
     const deadSess = await cashierRecentGet(
       reqWithCookie("http://localhost:3000/api/cashier/recent", cashierCookies[1]!)
     );
-    expect([401, 403]).toContain(deadSess.status);
+    expect(deadSess.status).toBe(401);
 
     // Reset setting
     await ctx.db

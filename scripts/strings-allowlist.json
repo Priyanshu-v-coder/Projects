@@ -1,7 +1,6 @@
 {
   "description": "Explicit temporary allowlist for legacy UI files not yet migrated to t('key'). Customer components removed in Phase 4.",
   "allowlistedFiles": [
-    "src/components/admin/AdminShell.tsx",
     "src/components/customer/Code128Barcode.tsx"
   ],
   "allowedLiterals": [

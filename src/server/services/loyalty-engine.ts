@@ -274,6 +274,23 @@ export async function issueStamp(
         .limit(1);
 
       if (existingEvent) {
+        const { cfg: idempCfg } = await getBusinessAndSettingsTx(tx, params.businessId);
+        const incomingPaise =
+          params.billAmount !== undefined && params.billAmount !== null && params.billAmount !== ""
+            ? parseBillRupeesToPaise(params.billAmount, idempCfg.maxBillAmountPaise)
+            : null;
+        const incomingRef = params.billReference?.trim() || null;
+        const payloadMismatch =
+          existingEvent.customerId !== params.customerId ||
+          existingEvent.billAmountPaise !== incomingPaise ||
+          (existingEvent.billReference ?? null) !== incomingRef;
+        if (payloadMismatch) {
+          throw new LoyaltyError(
+            "Idempotency key was already used with a different request payload",
+            409,
+            "IDEMPOTENCY_KEY_REUSED"
+          );
+        }
         const [existingCycle] = await tx
           .select()
           .from(cardCycles)

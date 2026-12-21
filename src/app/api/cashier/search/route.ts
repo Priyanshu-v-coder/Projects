@@ -61,7 +61,10 @@ export async function GET(req: Request) {
         .limit(1);
 
       if (!red) {
-        return NextResponse.json({ error: "Redemption code not found" }, { status: 404 });
+        return NextResponse.json(
+          { error: "No matching code found.", code: "CODE_NOT_FOUND" },
+          { status: 404 }
+        );
       }
 
       const [cust] = await db
@@ -90,7 +93,7 @@ export async function GET(req: Request) {
       });
     }
 
-    // 2. Enforce cashier_can_search_by_mobile on the SERVER
+    // 2. Enforce cashier_can_search_by_mobile on the SERVER + validate check digit before querying
     let matchedCustomers: Array<typeof customers.$inferSelect> = [];
     if (isValidMemberCode(normalizedCode)) {
       matchedCustomers = await db
@@ -106,12 +109,10 @@ export async function GET(req: Request) {
         .limit(1);
     } else {
       if (!cfg.cashierCanSearchByMobile) {
+        // Return identical response for malformed and unknown codes (do not query DB)
         return NextResponse.json(
-          {
-            error: "Mobile search is disabled. Please scan or enter the member code.",
-            code: "SEARCH_DISABLED",
-          },
-          { status: 403 }
+          { error: "No matching code found.", code: "CODE_NOT_FOUND" },
+          { status: 404 }
         );
       }
       const e164 = normalizePhoneE164(q, biz.defaultCountry as "IN");
@@ -149,7 +150,10 @@ export async function GET(req: Request) {
     }
 
     if (matchedCustomers.length === 0) {
-      return NextResponse.json({ error: "No matching customer found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "No matching code found.", code: "CODE_NOT_FOUND" },
+        { status: 404 }
+      );
     }
 
     if (matchedCustomers.length > 1) {

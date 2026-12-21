@@ -64,7 +64,7 @@ export default function AdminLoginPage() {
           <ShieldCheck className="h-6 w-6" />
         </div>
         <h1 className="text-center font-serif text-2xl font-bold text-brand-brown">
-          Owner Admin Sign In
+          Owner Sign In
         </h1>
         <p className="mt-1 text-center text-xs text-brand-muted">
           Protected with Argon2id + TOTP Two-Factor Authentication.
@@ -73,7 +73,7 @@ export default function AdminLoginPage() {
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label className="mb-1 block text-xs font-bold uppercase text-brand-brown-light">
-              Admin Email
+              Owner Email
             </label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-brand-muted" />
@@ -155,7 +155,7 @@ export default function AdminLoginPage() {
             className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand-brown text-sm font-bold text-brand-gold transition hover:bg-brand-brown-light disabled:opacity-60"
           >
             <Lock className="h-4 w-4" />
-            {loading ? "Verifying..." : "Sign In to Admin"}
+            {loading ? "Verifying..." : "Sign In to Owner Console"}
           </button>
         </form>
       </div>

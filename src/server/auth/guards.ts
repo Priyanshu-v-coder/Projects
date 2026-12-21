@@ -94,7 +94,7 @@ export async function requireRoleAuth(
       .where(eq(usersCashier.id, session.userId))
       .limit(1);
     if (!u || !u.isActive) {
-      throw new HttpAuthError("Cashier account inactive", 403);
+      throw new HttpAuthError("Authentication required", 401);
     }
     return { session, actor: { id: u.id, name: u.name, businessId: u.businessId } };
   }
