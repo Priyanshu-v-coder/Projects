@@ -6,6 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  devIndicators: false,
   outputFileTracingRoot: __dirname,
   serverExternalPackages: ["@node-rs/argon2", "pg", "sanitize-html", "@electric-sql/pglite"],
   images: {

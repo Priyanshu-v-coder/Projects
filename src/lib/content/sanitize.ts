@@ -44,6 +44,9 @@ export function sanitizePlainText(text: string): string {
     allowedAttributes: {},
     disallowedTagsMode: "discard",
   })
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, "")
     .trim();
 }

@@ -152,9 +152,9 @@ const STATES = [
   "pending-redemption",
   "expired",
   "deactivated",
-  "tc-reaccept",
   "history-open",
   "actions-some-off",
+  "tc-reaccept",
 ];
 
 test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Types & Screenshots", () => {
@@ -171,6 +171,20 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
     await page.getByPlaceholder("10-digit mobile number").fill(phone);
     await page.getByPlaceholder("6 digits").fill("123456");
     await page.getByRole("checkbox").check();
+    // If Turnstile test widget is active in production CI mode, wait for its test token
+    const tsWidget = page.locator(".cf-turnstile");
+    if ((await tsWidget.count()) > 0) {
+      await page.waitForFunction(
+        () => {
+          const el = document.querySelector<HTMLInputElement>(
+            'input[name="cf-turnstile-response"]'
+          );
+          return Boolean(el && el.value.length > 5);
+        },
+        null,
+        { timeout: 15_000 }
+      ).catch(() => {});
+    }
     await page.getByRole("button", { name: "Create My Stamp Card" }).click();
     await expect(page.getByText("0 / 12")).toBeVisible();
 
@@ -179,6 +193,10 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
     const baseCard = (await baseCardRes.json()) as Record<string, unknown>;
 
     const failures: string[] = [];
+    const tableRows: string[] = [];
+    tableRows.push("state | viewport | code type | scrollHeight | innerHeight | pass/fail");
+    tableRows.push("------|----------|-----------|--------------|-------------|----------");
+    let prevState = "";
 
     for (const codeType of ["code128", "qr"] as const) {
       for (const vp of VIEWPORTS) {
@@ -194,9 +212,16 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
             });
           });
 
+          // Reload cleanly after blocking T&C modal so next state isn't covered
+          if (prevState === "tc-reaccept") {
+            await page.reload();
+            await page.waitForLoadState("networkidle");
+          }
+
           // Trigger refreshCard() to load mocked state cleanly
           await page.getByRole("button", { name: /Refresh card/i }).click();
           await page.waitForTimeout(250);
+          prevState = st;
 
           if (st === "complete-picker") {
             const chooseBtn = page.getByRole("button", {
@@ -219,16 +244,18 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
           // Assert zero page scroll on full-screen states
           const isSheetOpen =
             st === "complete-picker" || st === "history-open" || st === "tc-reaccept";
-          if (!isSheetOpen) {
-            const scrollCheck = await page.evaluate(() => ({
-              scrollHeight: document.scrollingElement?.scrollHeight ?? 0,
-              innerHeight: window.innerHeight,
-            }));
-            if (scrollCheck.scrollHeight > scrollCheck.innerHeight) {
-              failures.push(
-                `${st}-${vp.name}-${codeType}: scrollHeight=${scrollCheck.scrollHeight} > innerHeight=${scrollCheck.innerHeight}`
-              );
-            }
+          const scrollCheck = await page.evaluate(() => ({
+            scrollHeight: document.scrollingElement?.scrollHeight ?? 0,
+            innerHeight: window.innerHeight,
+          }));
+          const ok = isSheetOpen || scrollCheck.scrollHeight <= scrollCheck.innerHeight;
+          tableRows.push(
+            `${st} | ${vp.name} | ${codeType} | ${scrollCheck.scrollHeight} | ${scrollCheck.innerHeight} | ${ok ? "PASS" : "FAIL"}`
+          );
+          if (!ok) {
+            failures.push(
+              `${st}-${vp.name}-${codeType}: scrollHeight=${scrollCheck.scrollHeight} > innerHeight=${scrollCheck.innerHeight}`
+            );
           }
 
           if (st === "complete-picker" || st === "history-open") {
@@ -238,6 +265,7 @@ test.describe("Phase 4 State Matrix: Zero-Scroll, Longest Strings, Both Code Typ
       }
     }
 
+    console.log("PHASE4_STATE_MATRIX_TABLE:\n" + tableRows.join("\n"));
     expect(failures, failures.join("\n")).toEqual([]);
   });
 });

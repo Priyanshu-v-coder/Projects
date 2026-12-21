@@ -46,6 +46,7 @@ jobs:
           echo "PASSWORD_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           echo "TOTP_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           echo "CRON_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "SEED_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
 
       - name: Install dependencies (strict lockfile)
         run: npm ci
@@ -71,6 +72,7 @@ jobs:
       - name: Run migrations & full Vitest suite (real PostgreSQL 16 TCP)
         run: |
           npm run db:migrate
+          npm run db:seed
           npm test
 
       - name: Install PostgreSQL 16 client tools (PGDG)
@@ -94,11 +96,13 @@ jobs:
       - name: Build Next.js
         run: npm run build
 
-      # Known stale until Phases 4 and 5 update customer registration (welcome stamp OFF)
-      # and cashier POS (mandatory >= ₹400 bill amount, mobile search OFF by default).
-      # Marked continue-on-error temporarily so real Postgres 16 test & restore-drill results stay visible.
-      - name: Install Playwright & run E2E
-        continue-on-error: true
+      # Production-mode E2E against real PostgreSQL 16 service (ENFORCE_ADMIN_2FA=true, no PGlite).
+      # Uses Cloudflare's official always-pass Turnstile TEST keys (public, non-secret).
+      - name: Install Playwright & run E2E (production server)
+        env:
+          ENFORCE_ADMIN_2FA: "true"
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA"
+          TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e

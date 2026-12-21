@@ -27,6 +27,19 @@ test.describe("Phase 4: Single-Screen Customer Card & Zero-Scroll Viewports (wel
       await page.getByPlaceholder("10-digit mobile number").fill(uniquePhone);
       await page.getByPlaceholder("6 digits").fill("123456");
       await page.getByRole("checkbox").check();
+      const tsWidget = page.locator(".cf-turnstile");
+      if ((await tsWidget.count()) > 0) {
+        await page.waitForFunction(
+          () => {
+            const el = document.querySelector<HTMLInputElement>(
+              'input[name="cf-turnstile-response"]'
+            );
+            return Boolean(el && el.value.length > 5);
+          },
+          null,
+          { timeout: 15_000 }
+        ).catch(() => {});
+      }
       await page.getByRole("button", { name: "Create My Stamp Card" }).click();
 
       // SRS v2 default: welcomeStampEnabled = false -> starts at 0 / 12
@@ -50,22 +63,22 @@ test.describe("Phase 4: Single-Screen Customer Card & Zero-Scroll Viewports (wel
 
       // Verify all 5 bottom-sheet actions exist & meet >=44px touch target height
       for (const label of ["Rewards", "Menu", "Swiggy", "Review", "Terms"]) {
-        const btn = page.getByRole("button", { name: label });
+        const btn = page.getByRole("button", { name: label, exact: true });
         await expect(btn).toBeVisible();
         const box = await btn.boundingBox();
         expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
       }
 
       // Open Rewards, Menu, Swiggy, Review, Terms sheets cleanly
-      await page.getByRole("button", { name: "Rewards" }).click();
+      await page.getByRole("button", { name: "Rewards", exact: true }).click();
       await expect(page.getByRole("dialog", { name: /Reward Options/i })).toBeVisible();
       await page.keyboard.press("Escape");
 
-      await page.getByRole("button", { name: "Menu" }).click();
+      await page.getByRole("button", { name: "Menu", exact: true }).click();
       await expect(page.getByRole("dialog", { name: /Cafe Menu/i })).toBeVisible();
       await page.keyboard.press("Escape");
 
-      await page.getByRole("button", { name: "Terms" }).click();
+      await page.getByRole("button", { name: "Terms", exact: true }).click();
       await expect(page.getByRole("dialog", { name: /Terms & Conditions/i })).toBeVisible();
     });
   }
